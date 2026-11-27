@@ -59,19 +59,22 @@ pub fn startup(app: &mut App) {
         app.manage(config);
 
         let handle = app.clone();
-        spawn(async move {
-            let state = handle.state();
-            let config = handle.state();
-            let io = handle.state();
-            if let Err(e) = update_unity_hub(state, config, io).await {
-                error!("failed to update unity from unity hub: {e}");
-            }
-        });
+        if crate::isolated_data_dir().is_none() {
+            spawn(async move {
+                let state = handle.state();
+                let config = handle.state();
+                let io = handle.state();
+                if let Err(e) = update_unity_hub(state, config, io).await {
+                    error!("failed to update unity from unity hub: {e}");
+                }
+            });
+        }
 
         let config = app.state::<GuiConfigState>();
         let config = config.get().clone();
 
-        if crate::deep_link_support::should_install_deep_link(&app)
+        if crate::isolated_data_dir().is_none()
+            && crate::deep_link_support::should_install_deep_link(&app)
             && config.use_alcom_for_vcc_protocol
         {
             spawn(crate::deep_link_support::deep_link_install_vcc(app.clone()));
@@ -85,7 +88,7 @@ pub fn startup(app: &mut App) {
             .map(|x| x.path())
             .unwrap_or("/projects/");
 
-        let window = tauri::WebviewWindowBuilder::new(
+        let mut window = tauri::WebviewWindowBuilder::new(
             &app,
             "main", /* the unique window label */
             tauri::WebviewUrl::App(start_page.into()),
@@ -103,8 +106,13 @@ pub fn startup(app: &mut App) {
             } else {
                 url.scheme() == "tauri" || url.scheme() == "vrc-get"
             }
-        })
-        .build()?;
+        });
+        if let Some(root) = crate::isolated_data_dir() {
+            window = window.data_directory(root.join("webview"));
+        }
+        let window = window.build()?;
+        #[cfg(windows)]
+        crate::os::reduce_minimized_webview_memory(&window);
 
         // keep original size if it's too small
         if config.window_size.width > 100 && config.window_size.height > 100 {

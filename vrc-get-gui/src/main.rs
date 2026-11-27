@@ -44,8 +44,9 @@ fn main() {
     #[cfg(dev)]
     commands::export_ts();
 
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+    let mut builder = tauri::Builder::default();
+    if isolated_data_dir().is_none() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             log::info!("single instance remote procedure, {argv:?}, {cwd}");
             if let Some(window) = app.get_webview_window("main") {
                 if let Err(e) = window.unminimize() {
@@ -56,7 +57,9 @@ fn main() {
                 }
             }
             process_args(app, &argv);
-        }))
+        }));
+    }
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .manage(io.clone())
         .manage(state::new_http_client())
@@ -70,7 +73,9 @@ fn main() {
         .setup(move |app| {
             commands::startup(app);
             // process args
-            process_args(app.handle(), &std::env::args().collect::<Vec<_>>());
+            if isolated_data_dir().is_none() {
+                process_args(app.handle(), &std::env::args().collect::<Vec<_>>());
+            }
             Ok(())
         })
         .build(tauri_context())
@@ -145,4 +150,10 @@ fn process_args(app: &AppHandle, args: &[String]) {
         }
         log::error!("Invalid deep link: {url}");
     }
+}
+
+fn isolated_data_dir() -> Option<PathBuf> {
+    std::env::var_os("ALCOM_ISOLATED_DATA_DIR")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
 }

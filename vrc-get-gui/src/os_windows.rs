@@ -255,3 +255,54 @@ pub fn initialize(_: tauri::AppHandle) {
 pub fn is_noexec(_path: &Path) -> bool {
     false
 }
+
+pub fn reduce_minimized_webview_memory(window: &tauri::WebviewWindow) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::WindowEvent;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19,
+    };
+    use webview2_windows_core::Interface;
+
+    let webview = window.clone();
+    let minimized = AtomicBool::new(false);
+    window.on_window_event(move |event| {
+        if !matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
+            return;
+        }
+        let Ok(hwnd) = webview.hwnd() else {
+            return;
+        };
+        let now_minimized = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::IsIconic(windows::Win32::Foundation::HWND(
+                hwnd.0,
+            ))
+        }
+        .as_bool();
+        if minimized.swap(now_minimized, Ordering::Relaxed) == now_minimized {
+            return;
+        }
+        let target = if now_minimized {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+        } else {
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+        };
+        if let Err(error) = webview.with_webview(move |platform| {
+            // Tauri runs this closure on the WebView2 controller’s UI thread.
+            let result = unsafe {
+                platform
+                    .controller()
+                    .CoreWebView2()
+                    .and_then(|view| view.cast::<ICoreWebView2_19>())
+                    .and_then(|view| view.SetMemoryUsageTargetLevel(target))
+            };
+            match result {
+                Ok(()) => log::debug!("WebView2 reduced memory target: {now_minimized}"),
+                Err(error) => log::debug!("WebView2 memory target unavailable: {error}"),
+            }
+        }) {
+            log::debug!("Cannot access WebView2: {error}");
+        }
+    });
+}

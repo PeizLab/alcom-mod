@@ -22,7 +22,10 @@ pub fn initialize_logger() -> DefaultEnvironmentIo {
     log::set_max_level(log::LevelFilter::Debug);
     log::set_boxed_logger(Box::new(logger)).expect("error while setting logger");
 
-    let io = DefaultEnvironmentIo::new_default();
+    let io = match crate::isolated_data_dir() {
+        Some(path) => DefaultEnvironmentIo::new(path.into_boxed_path()),
+        None => DefaultEnvironmentIo::new_default(),
+    };
 
     start_logging_thread(receiver, &io);
 
