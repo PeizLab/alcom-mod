@@ -8,9 +8,19 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::str::FromStr;
 
-pub static PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkyMjAzMkU2Q0ZGQjQ0MjYKUldRbVJQdlA1aklna2d2NnRoM3ZsT3lzWEQ3MC9zTGpaWVR4NGdQOXR0UGJaOHBlY2xCcFY5bHcK";
+pub const CUSTOM_RELEASE_MANIFEST: Option<&str> = option_env!("ALCOM_RELEASE_MANIFEST_URL");
+pub const CUSTOM_RELEASE_PUBLIC_KEY: Option<&str> = option_env!("ALCOM_RELEASE_PUBLIC_KEY");
+pub static PUBLIC_KEY: &str = match (CUSTOM_RELEASE_MANIFEST, CUSTOM_RELEASE_PUBLIC_KEY) {
+    (Some(_), Some(key)) => key,
+    _ => {
+        "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDkyMjAzMkU2Q0ZGQjQ0MjYKUldRbVJQdlA1aklna2d2NnRoM3ZsT3lzWEQ3MC9zTGpaWVR4NGdQOXR0UGJaOHBlY2xCcFY5bHcK"
+    }
+};
 
 pub fn get_updater_url(stable: bool) -> Cow<'static, str> {
+    if let (Some(url), Some(_)) = (CUSTOM_RELEASE_MANIFEST, CUSTOM_RELEASE_PUBLIC_KEY) {
+        return url.into();
+    }
     if let Ok(from_env) =
         std::env::var("___ALCOM_UPDATER_URL_OVERRIDE_DEBUG_ONLY_FEATURE_YOU_SHOULD_NOT_USE_THIS___")
     {

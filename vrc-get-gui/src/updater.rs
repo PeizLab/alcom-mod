@@ -240,7 +240,10 @@ fn updater_information(
     client: &reqwest::Client,
     release: &RemoteRelease,
 ) -> Result<UpdaterInformation, UpdaterStatus> {
-    if cfg!(feature = "no-self-updater") {
+    if cfg!(feature = "no-self-updater")
+        || common::CUSTOM_RELEASE_MANIFEST.is_none()
+        || common::CUSTOM_RELEASE_PUBLIC_KEY.is_none()
+    {
         return Err(UpdaterStatus::UpdaterDisabled);
     }
 
