@@ -549,6 +549,48 @@ impl UserProject {
         self.bson.insert(FAVORITE, favorite);
     }
 
+    pub fn organization_groups(&self) -> Vec<String> {
+        self.organization_strings("Groups")
+    }
+
+    pub fn organization_tags(&self) -> Vec<String> {
+        self.organization_strings("Tags")
+    }
+
+    fn organization_strings(&self, field: &str) -> Vec<String> {
+        self.bson[field]
+            .as_array()
+            .into_iter()
+            .flat_map(|values| values.iter())
+            .filter_map(|value| match value {
+                Value::String(value) => Some(value.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn organization_note(&self) -> Option<&str> {
+        match &self.bson["Note"] {
+            Value::String(value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn set_organization_groups(&mut self, groups: Vec<String>) {
+        self.bson.insert(
+            "Groups",
+            groups.into_iter().map(Value::from).collect::<Vec<_>>(),
+        );
+    }
+
+    pub fn set_organization_details(&mut self, note: String, tags: Vec<String>) {
+        self.bson.insert("Note", note);
+        self.bson.insert(
+            "Tags",
+            tags.into_iter().map(Value::from).collect::<Vec<_>>(),
+        );
+    }
+
     pub fn set_unity_version(&mut self, unity_version: UnityVersion) {
         let version = unity_version.to_string();
         self.bson.insert(UNITY_VERSION, version.clone());

@@ -15,6 +15,11 @@ import {
 import type { TauriProject } from "@/lib/bindings";
 import { commands } from "@/lib/bindings";
 import { tc } from "@/lib/i18n";
+import {
+	ProjectSectionHeader,
+	ProjectSectionList,
+	useProjectSections,
+} from "./-project-organization";
 import { ProjectGridItem } from "./-project-grid-item";
 import {
 	isSorting,
@@ -36,11 +41,9 @@ const sortingOptions: { key: SimpleSorting; label: string }[] = [
 
 export function ProjectsGridCard({
 	projects,
-	search,
 	loading,
 }: {
 	projects: TauriProject[];
-	search?: string;
 	loading?: boolean;
 }) {
 	const sortingQuery = useQuery({
@@ -73,8 +76,9 @@ export function ProjectsGridCard({
 	};
 
 	const projectsShown = useMemo(() => {
-		return sortSearchProjects(projects, search ?? "", sortingQuery.data);
-	}, [projects, search, sortingQuery.data]);
+		return sortSearchProjects(projects, "", sortingQuery.data);
+	}, [projects, sortingQuery.data]);
+	const sections = useProjectSections(projectsShown);
 
 	return (
 		<div className="flex flex-col h-full w-full overflow-hidden">
@@ -113,18 +117,27 @@ export function ProjectsGridCard({
 				className="h-full w-full vrc-get-scrollable-card rounded-l-xl"
 				scrollBarClassName="bg-background rounded-full border-l-0 p-[1.5px]"
 			>
-				<div
-					className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3 overflow-x-hidden mr-4
+				<ProjectSectionList sections={sections}>
+					{sections.map((section) => (
+						<section key={section.id}>
+							<ProjectSectionHeader section={section} />
+							{!section.collapsed && section.projects.length > 0 && (
+								<div
+									className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3 overflow-x-hidden mr-4
 					compact:grid-cols-2 compact:lg:grid-cols-3 compact:2xl:grid-cols-4 compact:gap-1.5"
-				>
-					{projectsShown.map((project) => (
-						<ProjectGridItem
-							key={project.path}
-							project={project}
-							loading={loading}
-						/>
+								>
+									{section.projects.map((project) => (
+										<ProjectGridItem
+											key={project.path}
+											project={project}
+											loading={loading}
+										/>
+									))}
+								</div>
+							)}
+						</section>
 					))}
-				</div>
+				</ProjectSectionList>
 			</ScrollArea>
 		</div>
 	);

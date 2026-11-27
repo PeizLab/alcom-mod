@@ -264,3 +264,23 @@ pub async fn environment_set_template_favorite(
     config.save().await?;
     Ok(())
 }
+
+#[tauri::command]
+#[specta::specta]
+pub async fn environment_project_organization(
+    config: State<'_, GuiConfigState>,
+) -> Result<crate::config::ProjectOrganization, RustError> {
+    Ok(config.get().project_organization.clone())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn environment_set_project_organization(
+    config: State<'_, GuiConfigState>,
+    organization: crate::config::ProjectOrganization,
+) -> Result<(), RustError> {
+    let mut config = config.load_mut().await?;
+    config.project_organization = organization;
+    config.save().await?;
+    Ok(())
+}

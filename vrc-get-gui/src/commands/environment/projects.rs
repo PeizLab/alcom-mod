@@ -38,6 +38,9 @@ pub struct TauriProject {
     last_modified: i64,
     created_at: i64,
     favorite: bool,
+    groups: Vec<String>,
+    tags: Vec<String>,
+    note: Option<String>,
     is_exists: bool,
     is_valid: Option<bool>,
 }
@@ -106,6 +109,9 @@ impl TauriProject {
                 .map(|x| x.as_unix_milliseconds())
                 .unwrap_or(0),
             favorite: project.favorite(),
+            groups: project.organization_groups(),
+            tags: project.organization_tags(),
+            note: project.organization_note().map(str::to_owned),
             is_exists,
             is_valid: project.is_valid_project(),
         }
@@ -278,29 +284,43 @@ pub enum TauriAddProjectWithPickerResult {
 
 #[tauri::command]
 #[specta::specta]
+pub async fn environment_pick_project_folders(window: Window) -> Option<Vec<String>> {
+    pick_project_folders(window).await
+}
+
+async fn pick_project_folders(window: Window) -> Option<Vec<String>> {
+    let paths = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .blocking_pick_folders()?;
+    paths
+        .into_iter()
+        .map(|item| {
+            item.into_path_buf()
+                .ok()?
+                .into_os_string()
+                .into_string()
+                .ok()
+        })
+        .collect()
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn environment_add_project_with_picker(
     settings: State<'_, SettingsState>,
     io: State<'_, DefaultEnvironmentIo>,
     window: Window,
+    selected_paths: Option<Vec<String>>,
 ) -> Result<TauriAddProjectWithPickerResult, RustError> {
-    let Some(project_paths) = window
-        .dialog()
-        .file()
-        .set_parent(&window)
-        .blocking_pick_folders()
-    else {
+    let project_paths = match selected_paths {
+        Some(paths) => paths,
+        None => pick_project_folders(window).await.unwrap_or_default(),
+    };
+    if project_paths.is_empty() {
         return Ok(TauriAddProjectWithPickerResult::NoFolderSelected);
-    };
-
-    let Ok(project_paths) = project_paths
-        .into_iter()
-        .map(|x| x.into_path_buf().map_err(|_| ()))
-        .map_ok(|x| x.into_os_string().into_string().map_err(|_| ()))
-        .flatten_ok()
-        .collect::<Result<Vec<_>, ()>>()
-    else {
-        return Ok(TauriAddProjectWithPickerResult::InvalidSelection);
-    };
+    }
 
     let unity_projects = match try_join_all(
         project_paths
@@ -566,6 +586,44 @@ pub async fn environment_set_favorite_project(
     Ok(())
 }
 
+#[derive(Deserialize, specta::Type)]
+pub struct ProjectOrganizationEdit {
+    pub path: String,
+    pub groups: Vec<String>,
+    pub note: Option<String>,
+    pub tags: Option<Vec<String>>,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn environment_edit_project_organization(
+    io: State<'_, DefaultEnvironmentIo>,
+    config: State<'_, GuiConfigState>,
+    edits: Vec<ProjectOrganizationEdit>,
+) -> Result<(), RustError> {
+    let config = config.load_mut().await?;
+    let allowed = &config.project_organization.project_groups;
+    let mut connection = VccDatabaseConnection::connect(io.inner()).await?;
+    for edit in edits {
+        let Some(mut project) = connection.find_project(&edit.path)? else {
+            return Err(RustError::unrecoverable_str("project not found"));
+        };
+        let groups = edit
+            .groups
+            .into_iter()
+            .filter(|id| allowed.iter().any(|group| group.id == *id))
+            .unique()
+            .collect();
+        project.set_organization_groups(groups);
+        if let (Some(note), Some(tags)) = (edit.note, edit.tags) {
+            project.set_organization_details(note, tags);
+        }
+        connection.update_project(&project);
+    }
+    connection.save(io.inner()).await?;
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize, specta::Type)]
 pub struct TauriProjectTemplateInfo {
     pub display_name: String,
@@ -722,6 +780,8 @@ pub async fn environment_create_project(
     template_id: String,
     template_version: u32,
     unity_version: String,
+    group_id: Option<String>,
+    note: Option<String>,
 ) -> Result<TauriCreateProjectResult, RustError> {
     let packages_state: State<'_, PackagesState> = app_handle.state();
     let settings: State<'_, SettingsState> = app_handle.state();
@@ -835,9 +895,26 @@ pub async fn environment_create_project(
             .await?;
 
         // add the project to listing
+        let config = config.get();
+        let group_id = group_id.filter(|id| {
+            config
+                .project_organization
+                .project_groups
+                .iter()
+                .any(|group| &group.id == id)
+        });
         let mut connection = VccDatabaseConnection::connect(io.inner()).await?;
         migrate_sanitize_projects(&mut connection, io.inner(), &settings).await?;
         connection.add_project(&unity_project).await?;
+        if (group_id.is_some() || note.is_some())
+            && let Some(mut project) = connection.find_project(path.to_str().unwrap())?
+        {
+            project.set_organization_groups(group_id.into_iter().collect());
+            if let Some(note) = note {
+                project.set_organization_details(note, Vec::new());
+            }
+            connection.update_project(&project);
+        }
         connection.save(io.inner()).await?;
         settings.load_from_db(&connection)?;
         settings.save().await?;

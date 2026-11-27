@@ -18,6 +18,7 @@ import { assertNever } from "@/lib/assert-never";
 import type { TauriProjectTemplateInfo } from "@/lib/bindings";
 import { commands } from "@/lib/bindings";
 import { type DialogContext, showDialog } from "@/lib/dialog";
+import type { ProjectOrganization } from "@/lib/bindings";
 import { tc, tt } from "@/lib/i18n";
 import { router } from "@/lib/main";
 import { pathSeparator } from "@/lib/os";
@@ -30,11 +31,15 @@ import { toastError, toastSuccess, toastThrownError } from "@/lib/toast";
 
 export async function createProject() {
 	try {
-		const information = await commands.environmentProjectCreationInformation();
+		const [information, organization] = await Promise.all([
+			commands.environmentProjectCreationInformation(),
+			commands.environmentProjectOrganization(),
+		]);
 
 		using dialog = showDialog();
 		const result = await dialog.ask(EnteringInformation, {
 			templates: information.templates,
+			groups: organization.projectGroups,
 			favoriteTemplates: information.favorite_templates,
 			lastUsedTemplate: information.last_used_template,
 			projectLocation: information.default_path,
@@ -45,13 +50,21 @@ export async function createProject() {
 
 		dialog.replace(<CreatingProject />);
 
-		await commands.environmentCreateProject(
+		const creation = await commands.environmentCreateProject(
 			result.projectLocation,
 			result.projectName,
 			result.templateId,
 			information.templates_version,
 			result.unityVersion,
+			result.groupId || null,
+			result.note || null,
 		);
+		if (creation !== "Successful") {
+			toastError(
+				creation === "AlreadyExists" ? "工程目录已存在" : "找不到工程模板",
+			);
+			return;
+		}
 		dialog.close();
 		toastSuccess(tt("projects:toast:project created"));
 		await queryClient.invalidateQueries({
@@ -93,6 +106,8 @@ function DialogBase({
 }
 
 interface ProjectCreationInformation {
+	groupId: string;
+	note: string;
 	templateId: string;
 	unityVersion: string;
 	projectLocation: string;
@@ -101,6 +116,7 @@ interface ProjectCreationInformation {
 
 function EnteringInformation({
 	templates,
+	groups,
 	projectLocation: projectLocationFirst,
 	recentProjectLocations: recentProjectLocationsReversed,
 	favoriteTemplates,
@@ -108,6 +124,7 @@ function EnteringInformation({
 	dialog,
 }: {
 	templates: TauriProjectTemplateInfo[];
+	groups: ProjectOrganization["projectGroups"];
 	projectLocation: string;
 	favoriteTemplates: string[];
 	lastUsedTemplate: string | null;
@@ -136,6 +153,8 @@ function EnteringInformation({
 			templates[0].unity_versions[0],
 	);
 
+	const [groupId, setGroupId] = useState("");
+	const [note, setNote] = useState("");
 	const [projectNameRaw, setProjectName] = useState("New Project");
 	const projectName = projectNameRaw.trim();
 	const [projectLocation, setProjectLocation] = useState(projectLocationFirst);
@@ -176,6 +195,8 @@ function EnteringInformation({
 			unityVersion,
 			projectLocation,
 			projectName,
+			groupId,
+			note: note.trim(),
 		});
 	};
 
@@ -292,6 +313,36 @@ function EnteringInformation({
 						},
 					)}
 				</small>
+				<div className="grid grid-cols-2 items-end gap-2">
+					<label className="grid gap-1">
+						所属分组
+						<Select
+							value={groupId}
+							onValueChange={(value) =>
+								setGroupId(value === "__none__" ? "" : value)
+							}
+						>
+							<SelectTrigger aria-label="所属分组">
+								<SelectValue placeholder="未分组" />
+							</SelectTrigger>
+							<SelectContent>
+								<SelectItem value="__none__">清空选择</SelectItem>
+								{groups.map((group) => (
+									<SelectItem key={group.id} value={group.id}>
+										{group.name}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</label>
+					<label className="grid gap-1">
+						添加备注（可选）
+						<Input
+							value={note}
+							onChange={(event) => setNote(event.target.value)}
+						/>
+					</label>
+				</div>
 				<ProjectNameCheckResult projectNameCheckState={projectNameCheckState} />
 			</VStack>
 		</DialogBase>

@@ -27,12 +27,18 @@ import {
 	TooltipContent,
 	TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { openSingleDialog } from "@/lib/dialog";
 import { assertNever } from "@/lib/assert-never";
 import { commands } from "@/lib/bindings";
 import { isFindKey, useDocumentEvent } from "@/lib/events";
 import { useProjectUpdateInProgress } from "@/lib/global-events";
 import { tc, tt } from "@/lib/i18n";
 import { toastError, toastSuccess, toastThrownError } from "@/lib/toast";
+import {
+	OrganizationProvider,
+	ProjectPicker,
+	ProjectSearchOptions,
+} from "./-project-organization";
 import { ProjectsTableCard } from "./-projects-list-card";
 
 export const Route = createFileRoute("/_main/projects/")({
@@ -83,45 +89,35 @@ function Page() {
 	const loading = result.isFetching;
 
 	return (
-		<VStack>
-			<ProjectViewHeader
-				startCreateProject={startCreateProject}
-				isLoading={loading}
-				search={search}
-				setSearch={setSearch}
-				viewMode={viewMode}
-				setViewMode={setViewMode}
-			/>
-			<main className="shrink overflow-hidden flex w-full h-full">
-				{result.status === "pending" ? (
-					<Card className="w-full shadow-none overflow-hidden p-4">
-						<Loading loadingText={tc("general:loading...")} />
-					</Card>
-				) : result.status === "error" ? (
-					<Card className="w-full shadow-none overflow-hidden p-4">
-						{tc("projects:error:load error", { msg: result.error.message })}
-					</Card>
-				) : viewMode === "List" ? (
-					<ProjectsTableCard
-						projects={result.data}
-						search={search}
-						loading={loading}
-					/>
-				) : viewMode === "Grid" ? (
-					<ProjectsGridCard
-						projects={result.data}
-						search={search}
-						loading={loading}
-					/>
-				) : (
-					<ProjectsTableCard
-						projects={result.data}
-						search={search}
-						loading={loading}
-					/>
-				)}
-			</main>
-		</VStack>
+		<OrganizationProvider search={search} projects={result.data ?? []}>
+			<VStack>
+				<ProjectViewHeader
+					startCreateProject={startCreateProject}
+					isLoading={loading}
+					search={search}
+					setSearch={setSearch}
+					viewMode={viewMode}
+					setViewMode={setViewMode}
+				/>
+				<main className="shrink overflow-hidden flex w-full h-full">
+					{result.status === "pending" ? (
+						<Card className="w-full shadow-none overflow-hidden p-4">
+							<Loading loadingText={tc("general:loading...")} />
+						</Card>
+					) : result.status === "error" ? (
+						<Card className="w-full shadow-none overflow-hidden p-4">
+							{tc("projects:error:load error", { msg: result.error.message })}
+						</Card>
+					) : viewMode === "List" ? (
+						<ProjectsTableCard projects={result.data} loading={loading} />
+					) : viewMode === "Grid" ? (
+						<ProjectsGridCard projects={result.data} loading={loading} />
+					) : (
+						<ProjectsTableCard projects={result.data} loading={loading} />
+					)}
+				</main>
+			</VStack>
+		</OrganizationProvider>
 	);
 }
 
@@ -142,7 +138,21 @@ function ProjectViewHeader({
 }) {
 	const queryClient = useQueryClient();
 	const addProjectWithPicker = useMutation({
-		mutationFn: async () => await commands.environmentAddProjectWithPicker(),
+		mutationFn: async () => {
+			const paths = await commands.environmentPickProjectFolders();
+			if (!paths?.length) return "NoFolderSelected" as const;
+			const projects = paths.map((path) => ({
+				path,
+				name: path.split(/[\\/]/).filter(Boolean).at(-1) ?? path,
+			}));
+			const selectedPaths = await openSingleDialog(ProjectPicker, {
+				projects,
+				title: "添加已有项目",
+			});
+			return selectedPaths?.length
+				? await commands.environmentAddProjectWithPicker(selectedPaths)
+				: ("NoFolderSelected" as const);
+		},
 		onSuccess: (result) => {
 			switch (result) {
 				case "NoFolderSelected":
@@ -213,6 +223,7 @@ function ProjectViewHeader({
 						<TooltipContent>{tc("projects:tooltip:refresh")}</TooltipContent>
 					</Tooltip>
 
+					<ProjectSearchOptions area="range" />
 					<SearchBox
 						className={"w-max grow compact:h-10"}
 						value={search}
@@ -220,6 +231,7 @@ function ProjectViewHeader({
 						ref={searchRef}
 					/>
 
+					<ProjectSearchOptions area="options" />
 					<Button
 						className={"compact:h-10"}
 						variant={"ghost"}

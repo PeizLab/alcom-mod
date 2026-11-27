@@ -1,3 +1,8 @@
+import {
+	ProjectDetailsText,
+	ProjectOrganizationMenu,
+	useHideProjectPath,
+} from "./-project-organization";
 import { CircleHelp, CircleUserRound, Ellipsis, Globe } from "lucide-react";
 import {
 	ButtonDisabledIfInvalid,
@@ -52,6 +57,7 @@ export function ProjectGridItem({
 	const { projectTypeKind, displayType, isLegacy, createdAt, lastModified } =
 		getProjectDisplayInfo(project);
 
+	const hideProjectPath = useHideProjectPath();
 	const removed = !project.is_exists;
 	const is_valid = project.is_valid;
 
@@ -101,6 +107,7 @@ export function ProjectGridItem({
 							>
 								{tc("projects:menuitem:copy project")}
 							</DropdownMenuItem>
+							<ProjectOrganizationMenu project={project} />
 							<DropdownMenuItem
 								onClick={() =>
 									openSingleDialog(RemoveProjectDialog, { project })
@@ -123,14 +130,11 @@ export function ProjectGridItem({
 								<TooltipTriggerIfValid
 									className={"text-left select-text cursor-auto w-full"}
 								>
-									<p className="font-normal whitespace-pre overflow-ellipsis overflow-hidden">
-										{project.name}
-									</p>
-									<p className="font-normal opacity-50 text-sm whitespace-pre overflow-ellipsis overflow-hidden compact:hidden">
-										{project.path}
-									</p>
+									<ProjectDetailsText project={project} />
 								</TooltipTriggerIfValid>
-								<TooltipContent>{project.path}</TooltipContent>
+								{!hideProjectPath && (
+									<TooltipContent>{project.path}</TooltipContent>
+								)}
 							</Tooltip>
 						</div>
 					</TooltipTriggerIfInvalid>

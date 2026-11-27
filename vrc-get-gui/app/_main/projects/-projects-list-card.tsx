@@ -9,6 +9,11 @@ import { commands } from "@/lib/bindings";
 import { tc } from "@/lib/i18n";
 import { toastThrownError } from "@/lib/toast";
 import { compareUnityVersionString } from "@/lib/version";
+import {
+	ProjectSectionHeader,
+	ProjectSectionList,
+	useProjectSections,
+} from "./-project-organization";
 import { ProjectRow } from "./-project-row";
 
 export const sortings = [
@@ -71,11 +76,9 @@ export function compareProjectType(
 
 export function ProjectsTableCard({
 	projects,
-	search,
 	loading,
 }: {
 	projects: TauriProject[];
-	search?: string;
 	loading?: boolean;
 }) {
 	const sortingQuery = useQuery({
@@ -90,8 +93,9 @@ export function ProjectsTableCard({
 	const setSortingStateMutation = useSetProjectSortingMutation();
 
 	const projectsShown = useMemo(() => {
-		return sortSearchProjects(projects, search ?? "", sortingQuery.data);
-	}, [projects, search, sortingQuery.data]);
+		return sortSearchProjects(projects, "", sortingQuery.data);
+	}, [projects, sortingQuery.data]);
+	const sections = useProjectSections(projectsShown);
 
 	const thClass = "sticky top-0 z-10 border-b border-primary p-2.5";
 	const iconClass = "size-3 invisible project-table-header-chevron-up-down";
@@ -122,81 +126,98 @@ export function ProjectsTableCard({
 		);
 
 	return (
-		<ScrollableCardTable className={"h-full w-full"}>
-			<thead>
-				<tr>
-					<th className={`${thClass} bg-secondary text-secondary-foreground`}>
-						<Star className={"size-4"} />
-					</th>
-					<th className={`${thClass} ${headerBg("name")}`}>
-						<button
-							type="button"
-							className={"flex w-full project-table-button"}
-							onClick={() => setSorting("name")}
-						>
-							{icon("name")}
-							<small className="font-normal leading-none">
-								{tc("general:name")}
-							</small>
-						</button>
-					</th>
-					<th className={`${thClass} ${headerBg("type")}`}>
-						<button
-							type="button"
-							className={"flex w-full project-table-button"}
-							onClick={() => setSorting("type")}
-						>
-							{icon("type")}
-							<small className="font-normal leading-none">
-								{tc("projects:type")}
-							</small>
-						</button>
-					</th>
-					<th className={`${thClass} ${headerBg("unity")}`}>
-						<button
-							type="button"
-							className={"flex w-full project-table-button"}
-							onClick={() => setSorting("unity")}
-						>
-							{icon("unity")}
-							<small className="font-normal leading-none">
-								{tc("projects:unity")}
-							</small>
-						</button>
-					</th>
-					<th className={`${thClass} ${headerBg("createdAt")}`}>
-						<button
-							type="button"
-							className={"flex w-full project-table-button"}
-							onClick={() => setSorting("createdAt")}
-						>
-							{icon("createdAt")}
-							<small className="font-normal leading-none">
-								{tc("general:created at")}
-							</small>
-						</button>
-					</th>
-					<th className={`${thClass} ${headerBg("lastModified")}`}>
-						<button
-							type="button"
-							className={"flex w-full project-table-button"}
-							onClick={() => setSorting("lastModified")}
-						>
-							{icon("lastModified")}
-							<small className="font-normal leading-none">
-								{tc("general:last modified")}
-							</small>
-						</button>
-					</th>
-					<th className={`${thClass} bg-secondary text-secondary-foreground`} />
-				</tr>
-			</thead>
-			<tbody>
-				{projectsShown.map((project) => (
-					<ProjectRow key={project.path} project={project} loading={loading} />
-				))}
-			</tbody>
-		</ScrollableCardTable>
+		<ProjectSectionList sections={sections}>
+			<ScrollableCardTable className={"h-full w-full"}>
+				<thead>
+					<tr>
+						<th className={`${thClass} bg-secondary text-secondary-foreground`}>
+							<Star className={"size-4"} />
+						</th>
+						<th className={`${thClass} ${headerBg("name")}`}>
+							<button
+								type="button"
+								className={"flex w-full project-table-button"}
+								onClick={() => setSorting("name")}
+							>
+								{icon("name")}
+								<small className="font-normal leading-none">
+									{tc("general:name")}
+								</small>
+							</button>
+						</th>
+						<th className={`${thClass} ${headerBg("type")}`}>
+							<button
+								type="button"
+								className={"flex w-full project-table-button"}
+								onClick={() => setSorting("type")}
+							>
+								{icon("type")}
+								<small className="font-normal leading-none">
+									{tc("projects:type")}
+								</small>
+							</button>
+						</th>
+						<th className={`${thClass} ${headerBg("unity")}`}>
+							<button
+								type="button"
+								className={"flex w-full project-table-button"}
+								onClick={() => setSorting("unity")}
+							>
+								{icon("unity")}
+								<small className="font-normal leading-none">
+									{tc("projects:unity")}
+								</small>
+							</button>
+						</th>
+						<th className={`${thClass} ${headerBg("createdAt")}`}>
+							<button
+								type="button"
+								className={"flex w-full project-table-button"}
+								onClick={() => setSorting("createdAt")}
+							>
+								{icon("createdAt")}
+								<small className="font-normal leading-none">
+									{tc("general:created at")}
+								</small>
+							</button>
+						</th>
+						<th className={`${thClass} ${headerBg("lastModified")}`}>
+							<button
+								type="button"
+								className={"flex w-full project-table-button"}
+								onClick={() => setSorting("lastModified")}
+							>
+								{icon("lastModified")}
+								<small className="font-normal leading-none">
+									{tc("general:last modified")}
+								</small>
+							</button>
+						</th>
+						<th
+							className={`${thClass} bg-secondary text-secondary-foreground`}
+						/>
+					</tr>
+				</thead>
+				<tbody>
+					{sections.flatMap((section) => [
+						<tr key={section.id}>
+							<td colSpan={7}>
+								<ProjectSectionHeader section={section} />
+							</td>
+						</tr>,
+						...(!section.collapsed
+							? section.projects.map((project) => (
+									<ProjectRow
+										key={section.id + ":" + project.path}
+										project={project}
+										loading={loading}
+									/>
+								))
+							: []),
+					])}
+				</tbody>
+			</ScrollableCardTable>
+		</ProjectSectionList>
 	);
 }
 

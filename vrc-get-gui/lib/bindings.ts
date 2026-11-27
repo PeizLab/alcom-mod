@@ -4,6 +4,10 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 
 /** Commands */
 export const commands = {
+	environmentProjectOrganization: () => __TAURI_INVOKE<ProjectOrganization>("environment_project_organization"),
+	environmentSetProjectOrganization: (organization: ProjectOrganization) => __TAURI_INVOKE<null>("environment_set_project_organization", { organization }),
+	environmentEditProjectOrganization: (edits: ProjectOrganizationEdit[]) => __TAURI_INVOKE<null>("environment_edit_project_organization", { edits }),
+	environmentPickProjectFolders: () => __TAURI_INVOKE<string[] | null>("environment_pick_project_folders"),
 	environmentLanguage: () => __TAURI_INVOKE<string>("environment_language"),
 	environmentSetLanguage: (language: string) => __TAURI_INVOKE<null>("environment_set_language", { language }),
 	environmentTheme: () => __TAURI_INVOKE<string>("environment_theme"),
@@ -24,14 +28,14 @@ export const commands = {
 	environmentSetUnityHubAccessMethod: (unityHubAccessMethod: UnityHubAccessMethod) => __TAURI_INVOKE<null>("environment_set_unity_hub_access_method", { unityHubAccessMethod }),
 	environmentSetTemplateFavorite: (templateId: string, favorite: boolean) => __TAURI_INVOKE<null>("environment_set_template_favorite", { templateId, favorite }),
 	environmentProjects: () => __TAURI_INVOKE<TauriProject[]>("environment_projects"),
-	environmentAddProjectWithPicker: () => __TAURI_INVOKE<TauriAddProjectWithPickerResult>("environment_add_project_with_picker"),
+	environmentAddProjectWithPicker: (selectedPaths?: string[] | null) => __TAURI_INVOKE<TauriAddProjectWithPickerResult>("environment_add_project_with_picker", { selectedPaths }),
 	environmentRemoveProjectByPath: (projectPath: string, directory: boolean) => __TAURI_INVOKE<null>("environment_remove_project_by_path", { projectPath, directory }),
 	environmentCopyProjectForMigration: (channel: string, sourcePath: string) => __TAURI_INVOKE<AsyncCallResult<TauriCopyProjectProgress, string>>("environment_copy_project_for_migration", { channel, sourcePath }),
 	environmentCopyProject: (channel: string, sourcePath: string, newPath: string) => __TAURI_INVOKE<AsyncCallResult<TauriCopyProjectProgress, string>>("environment_copy_project", { channel, sourcePath, newPath }),
 	environmentSetFavoriteProject: (projectPath: string, favorite: boolean) => __TAURI_INVOKE<null>("environment_set_favorite_project", { projectPath, favorite }),
 	environmentProjectCreationInformation: () => __TAURI_INVOKE<TauriProjectCreationInformation>("environment_project_creation_information"),
 	environmentCheckProjectName: (basePath: string, projectName: string) => __TAURI_INVOKE<TauriProjectDirCheckResult>("environment_check_project_name", { basePath, projectName }),
-	environmentCreateProject: (basePath: string, projectName: string, templateId: string, templateVersion: number, unityVersion: string) => __TAURI_INVOKE<TauriCreateProjectResult>("environment_create_project", { basePath, projectName, templateId, templateVersion, unityVersion }),
+	environmentCreateProject: (basePath: string, projectName: string, templateId: string, templateVersion: number, unityVersion: string, groupId?: string | null, note?: string | null) => __TAURI_INVOKE<TauriCreateProjectResult>("environment_create_project", { basePath, projectName, templateId, templateVersion, unityVersion, groupId, note }),
 	environmentRefetchPackages: () => __TAURI_INVOKE<null>("environment_refetch_packages"),
 	environmentPackages: () => __TAURI_INVOKE<TauriPackage[]>("environment_packages"),
 	environmentRepositoriesInfo: () => __TAURI_INVOKE<TauriRepositoriesInfo>("environment_repositories_info"),
@@ -321,6 +325,10 @@ export type TauriPickUnityPackageResult = { type: "NoFolderSelected" } | { type:
 
 export type TauriPickUnityResult = "NoFolderSelected" | "InvalidSelection" | "AlreadyAdded" | "Successful";
 
+export type ProjectOrganizationEdit = { path: string; groups: string[]; note?: string | null; tags?: string[] | null };
+
+export type ProjectOrganization = { projectGroups: { id: string; name: string; collapsed: boolean; order: number }[]; projectGroupOrder: string[]; favoritesCollapsed: boolean; ungroupedCollapsed: boolean; hideProjectName: boolean; hideProjectPath: boolean };
+
 export type TauriProject = {
 	name: string,
 	path: string,
@@ -330,6 +338,9 @@ export type TauriProject = {
 	last_modified: number,
 	created_at: number,
 	favorite: boolean,
+	groups: string[],
+	tags: string[],
+	note: string | null,
 	is_exists: boolean,
 	is_valid: boolean | null,
 };

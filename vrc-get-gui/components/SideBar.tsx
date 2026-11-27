@@ -96,11 +96,20 @@ export function SideBar({ className }: { className?: string }) {
 				<SideBarButton
 					icon={Info}
 					showIconOnlyWhenCompact
-					className="hover:bg-card"
+					className="hover:bg-card justify-center"
 					onClick={copyVersionName}
 				>
-					{globalInfo.version ? `v${globalInfo.version}` : "unknown"}
+					{globalInfo.version ? `v${globalInfo.version} 改` : "unknown"}
 				</SideBarButton>
+				<Button
+					variant="ghost"
+					className="h-auto text-xs text-muted-foreground compact:hidden"
+					onClick={() =>
+						void commands.utilOpenUrl("https://space.bilibili.com/23224099")
+					}
+				>
+					By：吃奶酪的小脑斧
+				</Button>
 			</div>
 		</Card>
 	);

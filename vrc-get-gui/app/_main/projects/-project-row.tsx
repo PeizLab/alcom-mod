@@ -1,4 +1,9 @@
 import {
+	ProjectDetailsText,
+	ProjectOrganizationMenu,
+	useHideProjectPath,
+} from "./-project-organization";
+import {
 	queryOptions,
 	useMutation,
 	useQueryClient,
@@ -99,6 +104,7 @@ export function ProjectRow({
 
 	const setProjectFavorite = useSetProjectFavoriteMutation();
 
+	const hideProjectPath = useHideProjectPath();
 	const removed = !project.is_exists;
 	const is_valid = project.is_valid;
 
@@ -133,12 +139,11 @@ export function ProjectRow({
 									<TooltipTriggerIfValid
 										className={"text-left select-text cursor-auto w-full"}
 									>
-										<p className="font-normal whitespace-pre">{project.name}</p>
-										<p className="font-normal opacity-50 text-sm whitespace-pre compact:hidden">
-											{project.path}
-										</p>
+										<ProjectDetailsText project={project} />
 									</TooltipTriggerIfValid>
-									<TooltipContent>{project.path}</TooltipContent>
+									{!hideProjectPath && (
+										<TooltipContent>{project.path}</TooltipContent>
+									)}
 								</Tooltip>
 							</div>
 						</TooltipTriggerIfInvalid>
@@ -257,6 +262,7 @@ export function ProjectRow({
 								>
 									{tc("projects:menuitem:copy project")}
 								</DropdownMenuItem>
+								<ProjectOrganizationMenu project={project} />
 								<DropdownMenuItem
 									onClick={() =>
 										openSingleDialog(RemoveProjectDialog, { project })
