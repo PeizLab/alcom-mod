@@ -1,3 +1,19 @@
+# ALCOM Unofficial
+
+基于 [ALCOM v1.1.10](https://github.com/vrc-get/vrc-get/releases/tag/gui-v1.1.10) 的非官方分支，由 [PeizLab](https://github.com/PeizLab) 维护。主要改进的是 Unity 工程多了以后，怎么找、怎么分组。
+
+- 列表和网格视图都支持分组、星标收藏和未分组。可以拖动分组，也可以用菜单置顶或置底。
+- 工程可以写备注、加标签。搜索范围可选「全部」「工程名」「备注」「标签」。搜索时自动展开有结果的分组，清空后恢复原来的折叠状态。
+- 快捷菜单可以把工程移到另一组。需要同时加入多个分组时，在「编辑标签和分组」里多选。
+- 可以隐藏工程名和路径，开关和分组状态会在重启后恢复。列表和网格沿用官方排序控件。
+
+当前提供源码。Windows 免安装版将在更新地址配置并验证后单独发布。
+
+本分支使用 [MIT 许可证](LICENSE)。ALCOM 图标使用 [CC BY 4.0](vrc-get-gui/icon-LICENSE)，原作署名为 lilxyzw、anatawa12 和其他贡献者。
+
+---
+
+
 `vrc-get`
 ====
 
