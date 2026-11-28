@@ -12,7 +12,7 @@ const fallbackGlobalInfo: Readonly<GlobalInfo> = {
 	language: "en",
 	theme: "system",
 	version: null,
-	forkRevision: "2",
+	forkRevision: "3",
 	commitHash: null,
 	osType: "WindowsNT",
 	arch: "x86_64",

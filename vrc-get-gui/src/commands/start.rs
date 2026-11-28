@@ -3,6 +3,11 @@ use crate::commands::prelude::*;
 use crate::commands::environment::unity_hub::update_unity_paths_from_unity_hub;
 use log::{error, info};
 use std::io;
+#[cfg(windows)]
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use tauri::async_runtime::spawn;
 use tauri::{App, AppHandle, LogicalSize, Manager, State, WebviewWindow, WindowEvent};
 use vrc_get_vpm::io::DefaultEnvironmentIo;
@@ -34,6 +39,8 @@ pub fn startup(app: &mut App) {
     spawn(async move {
         if let Err(e) = open_main(handle).await {
             error!("failed to open main window: {e}");
+            #[cfg(windows)]
+            crate::os::show_startup_failure_and_exit();
         }
     });
 
@@ -107,6 +114,36 @@ pub fn startup(app: &mut App) {
                 url.scheme() == "tauri" || url.scheme() == "vrc-get"
             }
         });
+        #[cfg(windows)]
+        {
+            // The webview is incognito. Give each process its own profile so
+            // corrupt caches and other WebView2 instances cannot block startup.
+            let profile = tempfile::Builder::new()
+                .prefix("peizlab-alcom-webview-")
+                .tempdir()?;
+            window = window.data_directory(profile.path().to_path_buf());
+            app.manage(std::sync::Mutex::new(Some(profile)));
+
+            // Wry can log a creation error without returning it to the builder.
+            let ready = Arc::new(AtomicBool::new(false));
+            let page_ready = ready.clone();
+            window = window.on_page_load(move |_, event| {
+                if event.event() == tauri::webview::PageLoadEvent::Finished
+                    && (event.url().host_str() == Some("tauri.localhost")
+                        || (cfg!(dev) && event.url().host_str() == Some("localhost")))
+                {
+                    page_ready.store(true, Ordering::Release);
+                }
+            });
+            spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+                if !ready.load(Ordering::Acquire) {
+                    error!("Windows webview did not finish loading the main page");
+                    crate::os::show_startup_failure_and_exit();
+                }
+            });
+        }
+        #[cfg(not(windows))]
         if let Some(root) = crate::isolated_data_dir() {
             window = window.data_directory(root.join("webview"));
         }
@@ -134,8 +171,10 @@ pub fn startup(app: &mut App) {
         #[allow(clippy::single_match)]
         window.on_window_event(move |e| match e {
             WindowEvent::Resized(size) => {
-                let logical = size
-                    .to_logical::<u32>(cloned.current_monitor().unwrap().unwrap().scale_factor());
+                let Ok(Some(monitor)) = cloned.current_monitor() else {
+                    return;
+                };
+                let logical = size.to_logical::<u32>(monitor.scale_factor());
 
                 if logical.width < 100 || logical.height < 100 {
                     // ignore too small sizes
@@ -143,7 +182,9 @@ pub fn startup(app: &mut App) {
                     return;
                 }
 
-                let fullscreen = cloned.is_fullscreen_ish().unwrap();
+                let Ok(fullscreen) = cloned.is_fullscreen_ish() else {
+                    return;
+                };
 
                 let mut resize_debounce = resize_debounce.lock().unwrap();
 

@@ -51,6 +51,9 @@ fn main() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             log::info!("single instance remote procedure, {argv:?}, {cwd}");
             if let Some(window) = app.get_webview_window("main") {
+                if let Err(e) = window.show() {
+                    log::error!("error while showing the main window: {e}");
+                }
                 if let Err(e) = window.unminimize() {
                     log::error!("error while unminimize: {e}");
                 }
@@ -90,6 +93,14 @@ fn main() {
     logging::set_app_handle(app.handle().clone());
     #[allow(unused_variables)]
     app.run(|app, event| match event {
+        #[cfg(windows)]
+        tauri::RunEvent::Exit => {
+            if let Some(profile) = app.try_state::<std::sync::Mutex<Option<tempfile::TempDir>>>()
+                && let Ok(mut profile) = profile.lock()
+            {
+                profile.take();
+            }
+        }
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         tauri::RunEvent::Opened { urls } => {
             let mut files = vec![];

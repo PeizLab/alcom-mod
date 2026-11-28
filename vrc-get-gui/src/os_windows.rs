@@ -306,3 +306,29 @@ pub fn reduce_minimized_webview_memory(window: &tauri::WebviewWindow) {
         }
     });
 }
+
+pub fn show_startup_failure_and_exit() -> ! {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW,
+    };
+    use windows::core::w;
+
+    static SHOWING_FAILURE: AtomicBool = AtomicBool::new(false);
+    if SHOWING_FAILURE.swap(true, Ordering::AcqRel) {
+        loop {
+            std::thread::park();
+        }
+    }
+    unsafe {
+        MessageBoxW(
+            None,
+            w!(
+                "ALCOM 无法打开主窗口。程序将在关闭此提示后退出，请重新启动。\nALCOM could not open its main window. Close this message and start ALCOM again."
+            ),
+            w!("ALCOM Unofficial · 启动失败"),
+            MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+        );
+    }
+    std::process::exit(1)
+}
