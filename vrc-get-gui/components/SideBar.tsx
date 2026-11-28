@@ -46,10 +46,40 @@ import { useGlobalInfo } from "@/lib/global-info";
 import { tc } from "@/lib/i18n";
 import { toastNormal } from "@/lib/toast";
 
+const githubAccountId = 41663389;
+const initialGithubLogin = "PeizLab";
+
+async function getGithubLogin({ signal }: { signal: AbortSignal }) {
+	const response = await fetch(
+		"https://api.github.com/user/" + githubAccountId,
+		{
+			signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+		},
+	);
+	if (!response.ok) throw new Error("Could not read the GitHub profile");
+	const profile: { id?: number; login?: string } = await response.json();
+	if (
+		profile.id !== githubAccountId ||
+		!profile.login ||
+		!/^[a-z\d]+(?:-[a-z\d]+)*$/i.test(profile.login)
+	) {
+		throw new Error("Unexpected GitHub profile");
+	}
+	return profile.login;
+}
+
 export function SideBar({ className }: { className?: string }) {
 	"use client";
 
 	const globalInfo = useGlobalInfo();
+	const githubLogin =
+		useQuery({
+			queryKey: ["github-account", githubAccountId],
+			queryFn: getGithubLogin,
+			staleTime: 60 * 60 * 1000,
+			retry: false,
+			refetchOnWindowFocus: false,
+		}).data ?? initialGithubLogin;
 
 	const isBadHostName = useQuery({
 		queryKey: ["util_is_bad_hostname"],
@@ -105,10 +135,10 @@ export function SideBar({ className }: { className?: string }) {
 					variant="ghost"
 					className="h-auto text-xs text-muted-foreground compact:hidden"
 					onClick={() =>
-						void commands.utilOpenUrl("https://space.bilibili.com/23224099")
+						void commands.utilOpenUrl("https://github.com/" + githubLogin)
 					}
 				>
-					By：吃奶酪的小脑斧
+					GitHub @{githubLogin}
 				</Button>
 			</div>
 		</Card>
