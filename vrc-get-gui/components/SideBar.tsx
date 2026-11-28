@@ -129,7 +129,9 @@ export function SideBar({ className }: { className?: string }) {
 					className="hover:bg-card justify-center"
 					onClick={copyVersionName}
 				>
-					{globalInfo.version ? `v${globalInfo.version} 改` : "unknown"}
+					{globalInfo.version
+						? `v${globalInfo.version} · Unofficial`
+						: "unknown"}
 				</SideBarButton>
 				<Button
 					variant="ghost"
