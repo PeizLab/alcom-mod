@@ -8,8 +8,20 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::str::FromStr;
 
-pub const CUSTOM_RELEASE_MANIFEST: Option<&str> = option_env!("ALCOM_RELEASE_MANIFEST_URL");
-pub const CUSTOM_RELEASE_PUBLIC_KEY: Option<&str> = option_env!("ALCOM_RELEASE_PUBLIC_KEY");
+pub const RELEASES_URL: &str = "https://github.com/PeizLab/alcom-mod/releases";
+pub const FORK_REVISION: &str = match option_env!("ALCOM_FORK_REVISION") {
+    Some(revision) => revision,
+    None => "2",
+};
+
+pub const CUSTOM_RELEASE_MANIFEST: Option<&str> = match option_env!("ALCOM_RELEASE_MANIFEST_URL") {
+    Some(url) => Some(url),
+    None => Some("https://github.com/PeizLab/alcom-mod/releases/latest/download/update.json"),
+};
+pub const CUSTOM_RELEASE_PUBLIC_KEY: Option<&str> = match option_env!("ALCOM_RELEASE_PUBLIC_KEY") {
+    Some(key) => Some(key),
+    None => Some(include_str!("peizlab-update.pub")),
+};
 pub static PUBLIC_KEY: &str = match (CUSTOM_RELEASE_MANIFEST, CUSTOM_RELEASE_PUBLIC_KEY) {
     (Some(_), Some(key)) => key,
     _ => {
@@ -47,6 +59,7 @@ pub struct ReleaseManifestPlatform {
     /// - `!current installation is machine install
     // /// - `!install-path:` substitute `${installed}` with currently installed dir. // initially planned but not implemented.
     #[serde(default)]
+    #[allow(dead_code)] // Read by the separate online installer.
     pub args: Vec<String>,
 }
 
@@ -97,7 +110,7 @@ pub fn verify_signature(
     release_signature: &str,
     pub_key: &str,
 ) -> Result<bool, VerifySignatureError> {
-    if std::env::var(
+    if cfg!(debug_assertions) && CUSTOM_RELEASE_PUBLIC_KEY.is_none() && std::env::var(
         "___ALCOM_UPDATER_DISABLE_SIGNATURE_VERIFICATION_DEBUG_ONLY_FEATURE_DO_NOT_USE_THIS_OR_YOU_WILL_BE_HACKED___",
     )
         .as_deref()

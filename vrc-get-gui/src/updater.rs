@@ -14,8 +14,11 @@
 //! This is based heavily on the tauri-plugin-updater source code.
 
 pub mod common;
+#[cfg(windows)]
+mod portable_windows;
+#[cfg(windows)]
+pub(crate) use portable_windows::handle_startup_arguments;
 
-use std::ffi::OsString;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -169,7 +172,9 @@ pub async fn check_for_update<R: Runtime>(
     app: &AppHandle<R>,
     endpoint: Url,
 ) -> Result<Option<Update>> {
-    let current_version = app.package_info().version.clone();
+    let mut current_version = app.package_info().version.clone();
+    current_version.pre = semver::Prerelease::new(&format!("unofficial.{}", common::FORK_REVISION))
+        .expect("ALCOM_FORK_REVISION must be a numeric revision");
 
     // Build URL with template variables replaced
     let url: Url = endpoint;
@@ -193,10 +198,16 @@ pub async fn check_for_update<R: Runtime>(
 
     let client = app.state::<reqwest::Client>();
 
-    let response = client.get(url).headers(headers).send().await.map_err(|e| {
-        log::error!("failed to check for updates: {e}");
-        Error::Reqwest(e)
-    })?;
+    let response = client
+        .get(url)
+        .headers(headers)
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| {
+            log::error!("failed to check for updates: {e}");
+            Error::Reqwest(e)
+        })?;
 
     if StatusCode::NO_CONTENT == response.status() {
         log::debug!("no update available (204 No Content)");
@@ -214,7 +225,14 @@ pub async fn check_for_update<R: Runtime>(
     let release: RemoteRelease = response.json().await?;
     log::debug!("parsed release version: {}", release.version);
 
-    let should_update = release.version > current_version;
+    let should_update = release
+        .version
+        .pre
+        .as_str()
+        .strip_prefix("unofficial.")
+        .and_then(|revision| revision.parse::<u32>().ok())
+        .is_some()
+        && release.version > current_version;
     if !should_update {
         return Ok(None);
     }
@@ -265,57 +283,23 @@ fn updater_information(
         }
     }
 
-    #[allow(unused_mut)]
-    let mut current_install = CurrentInstallMode::Unrelated;
-
-    if cfg!(windows) {
-        // This version of ALCOM is installed with inno setup.
-        let current_user = find_install(true).map(PathBuf::from).map(try_read_link);
-        let local_machine = find_install(false).map(PathBuf::from).map(try_read_link);
-
-        if current_user.as_deref() == Some(extract_path) {
-            current_install = CurrentInstallMode::UserInstall
-        } else if local_machine.as_deref() == Some(extract_path) {
-            current_install = CurrentInstallMode::MachineInstall
-        } else {
-            // None of two installation path matches current installation
+    #[cfg(windows)]
+    {
+        if tempfile::NamedTempFile::new_in(extract_path).is_err() {
             return Err(UpdaterStatus::NotUpdatable);
         }
-
-        fn find_install(is_user: bool) -> Option<OsString> {
-            cfg_select! {
-                windows => {
-                    use winreg::enums::HKEY_CURRENT_USER;
-                    use winreg::enums::HKEY_LOCAL_MACHINE;
-
-                    static REG_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{4C3D0631-AE29-4D20-A231-678D9CF8D6DB}_is1";
-                    static REG_VALUE: &str = "Inno Setup: App Path";
-
-                    let root = if is_user {
-                        HKEY_CURRENT_USER
-                    } else {
-                        HKEY_LOCAL_MACHINE
-                    };
-
-                    winreg::RegKey::predef(root)
-                        .open_subkey(REG_KEY)
-                        .ok()?
-                        .get_value(REG_VALUE)
-                        .ok()
-                }
-                _ => {
-                    let _ = is_user;
-                    None
-                }
-            }
-        }
+        return Ok(UpdaterInformation {
+            client: client.clone(),
+            platform,
+            extract_path: executable_path,
+        });
     }
 
+    #[cfg(not(windows))]
     return Ok(UpdaterInformation {
         client: client.clone(),
         platform,
         extract_path: extract_path.to_path_buf(),
-        current_install,
     });
 
     fn try_read_link(path: PathBuf) -> PathBuf {
@@ -375,16 +359,6 @@ pub struct UpdaterInformation {
     platform: ReleaseManifestPlatform,
     /// Path to replace during installation (app bundle on macOS, binary on Linux).
     extract_path: PathBuf,
-    #[allow(dead_code)] // no meaning on non-windows
-    current_install: CurrentInstallMode,
-}
-
-#[derive(Debug, Copy, Clone, Eq, PartialEq)]
-#[allow(dead_code)] // no meaning on non-windows
-enum CurrentInstallMode {
-    Unrelated, // Non windows
-    UserInstall,
-    MachineInstall,
 }
 
 impl UpdaterInformation {
@@ -463,7 +437,12 @@ impl UpdaterInformation {
         if cfg!(target_os = "macos") {
             self.install_macos(bytes)
         } else if cfg!(windows) {
-            self.install_windows(bytes)
+            #[cfg(windows)]
+            {
+                return portable_windows::install(&self.extract_path, bytes);
+            }
+            #[cfg(not(windows))]
+            unreachable!()
         } else if cfg!(target_os = "linux") {
             self.install_linux(bytes)
         } else {
@@ -687,186 +666,6 @@ pub(crate) mod macos {
             .status();
 
         Ok(())
-    }
-}
-
-mod windows {
-    use super::*;
-
-    impl UpdaterInformation {
-        // ------------------------------------------------------------------
-        // Windows – write installer to temp file and launch with ShellExecute
-        // so UAC elevation works correctly.
-        // ------------------------------------------------------------------
-
-        /// ### Expected format:
-        /// A plain `.exe` installer (the ALCOM setup wrapper, which bundles the
-        /// InnoSetup installer inside it).
-        pub(super) fn install_windows(&self, bytes: &[u8]) -> Result<()> {
-            // The actual Windows-API code lives in a #[cfg(windows)] block so it
-            // only compiles on Windows.  The dispatch to this function already
-            // happens under `if cfg!(windows)` in install_inner, so on every
-            // other platform this branch is dead but still compiled.
-            self.install_windows_impl(bytes)
-        }
-
-        fn install_windows_impl(&self, bytes: &[u8]) -> Result<()> {
-            // Write the installer bytes to a persistent temp file.
-            let mut tempfile = tempfile::Builder::new()
-                .prefix("alcom_updater")
-                .suffix(".exe")
-                .tempfile()?;
-            let installer_path = tempfile.path();
-            std::fs::write(installer_path, bytes)?;
-
-            fn wide_null(s: &str) -> Vec<u16> {
-                s.encode_utf16().chain(std::iter::once(0)).collect()
-            }
-
-            let op = wide_null("open");
-            let file = wide_null(&installer_path.to_string_lossy());
-            let params = build_updater_args(&self.platform.args, self.current_install);
-
-            tempfile.disable_cleanup(true);
-            drop(tempfile);
-            start_installer(op, file, params)?;
-
-            // For windows install, we need to quit app immediately.
-            std::process::exit(0);
-        }
-    }
-
-    fn build_updater_args(args: &[String], current_install_mode: CurrentInstallMode) -> Vec<u16> {
-        let mut result = Vec::new();
-
-        for arg in args {
-            let arg = if arg.starts_with('!') {
-                let Some((name, value)) = arg.split_once(':') else {
-                    continue; // failed to parse '!' arg
-                };
-
-                match name {
-                    "!peruser" if current_install_mode == CurrentInstallMode::UserInstall => value,
-                    "!machine" if current_install_mode == CurrentInstallMode::MachineInstall => {
-                        value
-                    }
-                    _ => continue,
-                }
-            } else {
-                arg.as_str()
-            };
-
-            result.push('"' as u16);
-
-            let mut backslash = 0;
-            for x in arg.encode_utf16() {
-                if x == '"' as u16 {
-                    for _ in 0..backslash {
-                        result.push('\\' as u16);
-                    }
-                    result.push('\\' as u16);
-                }
-
-                if x == '\\' as u16 {
-                    backslash += 1;
-                } else {
-                    backslash = 0;
-                }
-                result.push(x);
-            }
-
-            for _ in 0..backslash {
-                result.push('\\' as u16);
-            }
-
-            result.push('"' as u16);
-            result.push(' ' as u16);
-        }
-
-        result.push(0); // trailing null
-
-        result
-    }
-
-    #[test]
-    fn build_updater_args_test() {
-        #[track_caller]
-        fn tester(current_install_mode: CurrentInstallMode, args: &[&str], expected: &str) {
-            let args = args.iter().copied().map(String::from).collect::<Vec<_>>();
-            let result = build_updater_args(&args[..], current_install_mode);
-            let expected_encoded = expected.encode_utf16().chain([0]).collect::<Vec<_>>();
-            assert_eq!(
-                result,
-                expected_encoded,
-                "\nleft:  {left_str:?}\nright: {right_str:?}",
-                left_str = String::from_utf16_lossy(result.as_slice()),
-                right_str = expected,
-            );
-        }
-
-        // basic escaping test
-        tester(
-            CurrentInstallMode::UserInstall,
-            &[r##""hello""##, r##"\"hello\""##, r##"hello\"##],
-            r###""\"hello\"" "\\\"hello\\\"" "hello\\" "###,
-        );
-
-        // conditional test
-        let args = &[
-            "/normal",
-            "!peruser:/peruser-only",
-            "!machine:/machine",
-            "/normal2",
-            "!unknown:/unknown1",
-            "!unknown2",
-        ];
-
-        tester(
-            CurrentInstallMode::UserInstall,
-            args,
-            r##""/normal" "/peruser-only" "/normal2" "##,
-        );
-
-        tester(
-            CurrentInstallMode::MachineInstall,
-            args,
-            r##""/normal" "/machine" "/normal2" "##,
-        );
-    }
-
-    // os specific call
-    fn start_installer(op: Vec<u16>, file: Vec<u16>, params: Vec<u16>) -> Result<()> {
-        cfg_select! {
-            windows => {
-                use ::windows::Win32::UI::Shell::ShellExecuteW;
-                use ::windows::Win32::UI::WindowsAndMessaging::SW_SHOW;
-                use ::windows::core::PCWSTR;
-
-                unsafe {
-                    // SAFETY: all pointers remain valid for the duration of the call, since owned vec is passed
-                    let response = ShellExecuteW(
-                        None,
-                        PCWSTR(op.as_ptr()),
-                        PCWSTR(file.as_ptr()),
-                        PCWSTR(params.as_ptr()),
-                        PCWSTR(std::ptr::null()),
-                        SW_SHOW,
-                    );
-
-                    let response = response.0 as u32;
-                    if response > 32 {
-                        Ok(())
-                    } else {
-                        // Map the error code (<= 32) to an IO Error
-                        Err(std::io::Error::from_raw_os_error(response as i32).into())
-                    }
-                }
-            }
-            _ => {
-                let _ = (op, file, params);
-                unreachable!("install_windows_impl called on a non-Windows platform")
-            }
-        }
     }
 }
 

@@ -130,7 +130,7 @@ export function SideBar({ className }: { className?: string }) {
 					onClick={copyVersionName}
 				>
 					{globalInfo.version
-						? `v${globalInfo.version} · Unofficial`
+						? `v${globalInfo.version} · Unofficial r${globalInfo.forkRevision}`
 						: "unknown"}
 				</SideBarButton>
 				<Button

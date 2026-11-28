@@ -139,6 +139,7 @@ export type CheckForUpdateResponse = {
 };
 
 export type GlobalInfo = {
+	forkRevision: string,
 	language: string,
 	theme: string,
 	version: string | null,

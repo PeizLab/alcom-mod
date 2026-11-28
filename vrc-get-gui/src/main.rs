@@ -27,6 +27,8 @@ fn tauri_context() -> tauri::Context {
 }
 
 fn main() {
+    #[cfg(windows)]
+    updater::handle_startup_arguments();
     #[cfg(target_os = "macos")]
     updater::macos::try_run_updater_helper(); // This file can be updater helper.
 

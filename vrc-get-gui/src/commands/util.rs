@@ -76,7 +76,12 @@ pub async fn check_for_update(
     app_handle: AppHandle,
     stable: bool,
 ) -> updater::Result<Option<Update>> {
-    let endpoint = Url::parse(&updater::common::get_updater_url(stable)).unwrap();
+    if updater::common::CUSTOM_RELEASE_MANIFEST.is_none()
+        || updater::common::CUSTOM_RELEASE_PUBLIC_KEY.is_none()
+    {
+        return Ok(None);
+    }
+    let endpoint = Url::parse(&updater::common::get_updater_url(stable))?;
     updater::check_for_update(&app_handle, endpoint).await
 }
 
@@ -151,7 +156,7 @@ pub async fn util_install_and_upgrade(
             response
                 .into_data()
                 .updater
-                .unwrap()
+                .ok_or_else(|| RustError::unrecoverable_str("Automatic update is unavailable"))?
                 .download_and_install(
                     |received, total| {
                         ctx.emit(InstallUpgradeProgress::DownloadProgress { received, total })
