@@ -3,6 +3,7 @@ use crate::commands::async_command::*;
 use crate::commands::prelude::*;
 use crate::compressor::TauriCreateBackupProgress;
 use crate::compressor::parallel_compress_zip;
+use crate::state::PackageSourceChange;
 use crate::utils::{collect_notable_project_files_tree, project_backup_path};
 use async_zip::{Compression, DeflateOption};
 use log::{error, info, warn};
@@ -21,6 +22,16 @@ use vrc_get_vpm::unity_project::pending_project_changes::{
 };
 use vrc_get_vpm::unity_project::{AddPackageOperation, PendingProjectChanges};
 use vrc_get_vpm::version::{StrictEqVersion, Version};
+use vrc_get_vpm::{PackageCollection as _, PackageInfo};
+
+const LOCAL_PACKAGE_SOURCE: &str = "__local_user_packages__";
+
+fn package_source_id(package: PackageInfo<'_>) -> Option<&str> {
+    match package.repo() {
+        Some(repo) => repo.id().or(repo.url().map(|url| url.as_str())),
+        None => Some(LOCAL_PACKAGE_SOURCE),
+    }
+}
 
 #[derive(Serialize, specta::Type)]
 pub struct TauriProjectDetails {
@@ -157,6 +168,7 @@ macro_rules! changes {
         $changes
             .build_changes(
                 &$packages_ref,
+                None,
                 |$collection, $packages| async { Ok($body) },
                 TauriPendingProjectChanges::new,
             )
@@ -176,6 +188,7 @@ macro_rules! changes {
 #[tauri::command]
 #[specta::specta]
 pub async fn project_install_packages(
+    config: State<'_, GuiConfigState>,
     settings: State<'_, SettingsState>,
     packages: State<'_, PackagesState>,
     changes: State<'_, ChangesState>,
@@ -197,20 +210,28 @@ pub async fn project_install_packages(
         return Err(RustError::unrecoverable_str("bad version file"));
     };
 
+    let preferences = config.get();
     changes!(packages, changes, |collection, packages| {
         let Some(installing_packages) = installs
             .iter()
             .map(|(id, version)| {
                 packages
                     .iter()
-                    .find(|&p| {
-                        p.name() == id && StrictEqVersion(p.version()) == StrictEqVersion(version)
+                    .find(|&&p| {
+                        p.name() == id
+                            && StrictEqVersion(p.version()) == StrictEqVersion(version)
+                            && preferences
+                                .package_source_preferences
+                                .get(id)
+                                .is_none_or(|source| package_source_id(p) == Some(source.as_str()))
                     })
                     .copied()
             })
             .collect::<Option<Vec<_>>>()
         else {
-            return Err(RustError::unrecoverable_str("some packages not found"));
+            return Err(RustError::unrecoverable_str(
+                "Package version not available from its selected source",
+            ));
         };
 
         let unity_project = load_project(project_path).await?;
@@ -230,10 +251,140 @@ pub async fn project_install_packages(
 
 #[tauri::command]
 #[specta::specta]
+pub fn environment_package_source_preferences(
+    config: State<'_, GuiConfigState>,
+) -> std::collections::BTreeMap<String, String> {
+    config.get().package_source_preferences.clone()
+}
+
+#[derive(Serialize, specta::Type)]
+#[serde(tag = "type")]
+pub enum TauriPackageSourceSwitch {
+    Saved,
+    NeedsVersion { versions: Vec<String> },
+    PendingChanges { changes: TauriPendingProjectChanges },
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn project_switch_package_source(
+    settings: State<'_, SettingsState>,
+    config: State<'_, GuiConfigState>,
+    packages: State<'_, PackagesState>,
+    changes: State<'_, ChangesState>,
+    io: State<'_, DefaultEnvironmentIo>,
+    project_path: String,
+    package_id: String,
+    source_id: String,
+    package_version: Option<String>,
+) -> Result<TauriPackageSourceSwitch, RustError> {
+    let settings = settings.load(io.inner()).await?;
+    let Some(packages) = packages.get() else {
+        return Err(RustError::unrecoverable_str("Package list is not loaded"));
+    };
+    let unity_project = load_project(project_path.clone()).await?;
+    let installed_version = unity_project
+        .installed_packages()
+        .find(|(id, _)| *id == package_id.as_str())
+        .map(|(_, manifest)| manifest.version().clone());
+    let explicit_version = package_version
+        .as_deref()
+        .map(Version::from_str)
+        .transpose()
+        .map_err(|_| RustError::unrecoverable_str("Invalid package version"))?;
+
+    let change = PackageSourceChange {
+        project_path,
+        package_id: package_id.clone(),
+        source_id: source_id.clone(),
+    };
+    let find_candidates = |package: PackageInfo<'_>| {
+        package.name() == package_id
+            && package_source_id(package) == Some(source_id.as_str())
+            && !package.is_yanked()
+    };
+
+    let versions = packages
+        .collection()
+        .find_packages(&package_id)
+        .filter(|p| find_candidates(*p))
+        .map(|p| p.version().clone())
+        .collect::<Vec<_>>();
+    if versions.is_empty() {
+        return Err(RustError::unrecoverable_str(
+            "Selected source does not contain this package",
+        ));
+    }
+    if installed_version.is_none() {
+        let mut config = config.load_mut().await?;
+        config
+            .package_source_preferences
+            .insert(package_id, source_id);
+        config.save().await?;
+        return Ok(TauriPackageSourceSwitch::Saved);
+    }
+    let requested_version = explicit_version
+        .as_ref()
+        .or(installed_version.as_ref())
+        .unwrap();
+    if !versions
+        .iter()
+        .any(|v| StrictEqVersion(v) == StrictEqVersion(requested_version))
+    {
+        if explicit_version.is_some() {
+            return Err(RustError::unrecoverable_str(
+                "Selected version is no longer available from this source",
+            ));
+        }
+        let mut versions = versions;
+        versions.sort_unstable_by(|a, b| b.cmp(a));
+        return Ok(TauriPackageSourceSwitch::NeedsVersion {
+            versions: itertools::Itertools::unique(versions.into_iter().map(|v| v.to_string()))
+                .collect(),
+        });
+    }
+
+    let requested_version = requested_version.clone();
+    changes
+        .build_changes(
+            &packages,
+            Some(change),
+            |collection, packages| async move {
+                let selected = packages
+                    .iter()
+                    .copied()
+                    .find(|p| {
+                        find_candidates(*p)
+                            && StrictEqVersion(p.version()) == StrictEqVersion(&requested_version)
+                    })
+                    .ok_or_else(|| {
+                        RustError::unrecoverable_str(
+                            "Selected source version is no longer available",
+                        )
+                    })?;
+                Ok(unity_project
+                    .add_package_request(
+                        collection,
+                        &[selected],
+                        AddPackageOperation::AutoDetected,
+                        settings.show_prerelease_packages(),
+                    )
+                    .await?)
+            },
+            |version, changes| TauriPackageSourceSwitch::PendingChanges {
+                changes: TauriPendingProjectChanges::new(version, changes),
+            },
+        )
+        .await
+}
+
+#[tauri::command]
+#[specta::specta]
 #[allow(clippy::too_many_arguments)]
 pub async fn project_reinstall_packages(
     app_handle: AppHandle,
     settings: State<'_, SettingsState>,
+    config: State<'_, GuiConfigState>,
     packages: State<'_, PackagesState>,
     changes: State<'_, ChangesState>,
     io: State<'_, DefaultEnvironmentIo>,
@@ -243,6 +394,7 @@ pub async fn project_reinstall_packages(
 ) -> Result<TauriPendingProjectChanges, RustError> {
     let settings = settings.load(&io).await?;
     let packages = packages.load(&settings, &io, &http, app_handle).await?;
+    let config = config.get();
 
     changes!(packages, changes, |collection| {
         let unity_project = load_project(project_path).await?;
@@ -250,7 +402,18 @@ pub async fn project_reinstall_packages(
         let package_ids = package_ids.iter().map(|x| x.as_str()).collect::<Vec<_>>();
 
         unity_project
-            .reinstall_request(collection, &package_ids)
+            .reinstall_request_with(&package_ids, |name, version| {
+                match config.package_source_preferences.get(name) {
+                    Some(source) => collection.find_packages(name).find(|package| {
+                        StrictEqVersion(package.version()) == StrictEqVersion(version)
+                            && package_source_id(*package) == Some(source.as_str())
+                    }),
+                    None => collection.find_package_by_name(
+                        name,
+                        vrc_get_vpm::VersionSelector::specific_version(version),
+                    ),
+                }
+            })
             .await?
     })
 }
@@ -295,6 +458,7 @@ pub async fn project_remove_packages(
 #[specta::specta]
 pub async fn project_apply_pending_changes(
     changes: State<'_, ChangesState>,
+    config: State<'_, GuiConfigState>,
     io: State<'_, DefaultEnvironmentIo>,
     http: State<'_, reqwest::Client>,
     project_path: String,
@@ -304,9 +468,30 @@ pub async fn project_apply_pending_changes(
         return Err(RustError::unrecoverable_str("changes version mismatch"));
     };
 
+    let source_change = changes.source_change.take();
+    if source_change
+        .as_ref()
+        .is_some_and(|change| change.project_path != project_path)
+    {
+        return Err(RustError::unrecoverable_str(
+            "Source change belongs to another project",
+        ));
+    }
     let changes = changes.take_changes();
 
-    let installer = PackageInstaller::new(io.inner(), Some(http.inner()));
+    let config_read = config.get();
+    let source_specific_packages = config_read
+        .package_source_preferences
+        .keys()
+        .map(String::as_str)
+        .chain(
+            source_change
+                .iter()
+                .map(|change| change.package_id.as_str()),
+        )
+        .collect();
+    let installer = PackageInstaller::new(io.inner(), Some(http.inner()))
+        .with_source_specific_cache(source_specific_packages);
 
     let mut unity_project = load_project(project_path).await?;
 
@@ -314,6 +499,14 @@ pub async fn project_apply_pending_changes(
         .apply_pending_changes(&installer, changes)
         .await?;
 
+    drop(installer);
+    if let Some(change) = source_change {
+        let mut config = config.load_mut().await?;
+        config
+            .package_source_preferences
+            .insert(change.package_id, change.source_id);
+        config.save().await?;
+    }
     update_project_last_modified(&io, unity_project.project_dir()).await;
     Ok(())
 }

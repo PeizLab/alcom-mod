@@ -15,6 +15,7 @@ import {
 	RefreshCw,
 } from "lucide-react";
 import type React from "react";
+import { Fragment } from "react";
 import {
 	memo,
 	useCallback,
@@ -26,6 +27,12 @@ import {
 } from "react";
 import { applyChangesMutation } from "@/app/_main/projects/manage/-use-package-change";
 import { Route } from "@/app/_main/projects/manage/index";
+import {
+	AddResourceGroupButton,
+	ResourceGroupDragContext,
+	ResourceGroupHeader,
+	ResourceItemActions,
+} from "@/components/ResourceOrganization";
 import { ExternalLink } from "@/components/ExternalLink";
 import { ScrollableCardTable } from "@/components/ScrollableCardTable";
 import { SearchBox } from "@/components/SearchBox";
@@ -63,11 +70,20 @@ import { type DialogContext, openSingleDialog } from "@/lib/dialog";
 import { isFindKey, useDocumentEvent } from "@/lib/events";
 import { usePackageUpdateInProgress } from "@/lib/global-events";
 import { tc, tt } from "@/lib/i18n";
+import {
+	repositoryOrganizationKey,
+	type ResourceOrganization,
+	resourceItem,
+	resourceSections,
+	useResourceOrganization,
+} from "@/lib/resource-organization";
 import { toastThrownError } from "@/lib/toast";
 import { toVersionString } from "@/lib/version";
-import type {
-	PackageLatestInfo,
-	PackageRowInfo,
+import {
+	type PackageLatestInfo,
+	type PackageRowInfo,
+	type PackageSourceOption,
+	localPackageSourceId,
 } from "./-collect-package-row-info";
 import {
 	ButtonDisabledIfLoading,
@@ -91,6 +107,13 @@ export const PackageListCard = memo(function PackageListCard({
 	onRefresh: () => void;
 }) {
 	const [search, setSearch] = useState("");
+	const organization = useResourceOrganization("packages");
+	const repositories = useResourceOrganization("repositories");
+	const [collapsedSources, setCollapsedSources] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const bySource = organization.data.groupByRepository;
+	const searching = search.trim() !== "";
 	const [bulkUpdatePackageIdsRaw, setBulkUpdatePackageIds] = useState<string[]>(
 		[],
 	);
@@ -129,20 +152,23 @@ export const PackageListCard = memo(function PackageListCard({
 
 	const filteredPackageIds = useMemo(() => {
 		if (search === "") return new Set<string>(packageRowsData.map((x) => x.id));
-		const searchLower = search.toLowerCase();
+		const searchLower = search.trim().toLowerCase();
 		return new Set<string>(
 			packageRowsData
 				.filter(
 					(row) =>
 						row.displayName.toLowerCase().includes(searchLower) ||
 						row.id.toLowerCase().includes(searchLower) ||
+						resourceItem(organization.data, row.id)
+							.note.toLowerCase()
+							.includes(searchLower) ||
 						row.keywords.some((alias) =>
 							alias.toLowerCase().includes(searchLower),
 						),
 				)
 				.map((x) => x.id),
 		);
-	}, [packageRowsData, search]);
+	}, [packageRowsData, search, organization.data]);
 
 	const hiddenPackages = useMemo(() => {
 		return packageRowsData.filter(
@@ -165,6 +191,62 @@ export const PackageListCard = memo(function PackageListCard({
 		[repositoriesInfo],
 	);
 
+	const visibleRows = useMemo(() => {
+		const hiddenIds = new Set(hiddenPackages.map((row) => row.id));
+		return packageRowsData.filter(
+			(row) => !hiddenIds.has(row.id) && filteredPackageIds.has(row.id),
+		);
+	}, [hiddenPackages, packageRowsData, filteredPackageIds]);
+	const sections = useMemo(
+		() =>
+			resourceSections(
+				organization.data,
+				visibleRows,
+				(row) => row.id,
+				searching,
+			),
+		[organization.data, visibleRows, searching],
+	);
+	const sourceSections = useMemo(() => {
+		const sections = new Map<
+			string,
+			{ source: PackageSourceOption | null; rows: PackageRowInfo[] }
+		>();
+		for (const row of visibleRows) {
+			const sources = [...row.sourceOptions.values()].filter(
+				(source) => source.visible,
+			);
+			for (const source of sources.length ? sources : [null]) {
+				const key = source?.id ?? "__unavailable_package_source__";
+				const section = sections.get(key);
+				if (section) section.rows.push(row);
+				else sections.set(key, { source, rows: [row] });
+			}
+		}
+		return [...sections];
+	}, [visibleRows]);
+	const selectableRows = useMemo(() => {
+		const rows = bySource
+			? sourceSections.flatMap(([id, section]) =>
+					searching || !collapsedSources.has(id) ? section.rows : [],
+				)
+			: sections.flatMap((section) => (section.collapsed ? [] : section.items));
+		if (showHiddenPackages)
+			rows.push(
+				...hiddenPackages.filter((row) => filteredPackageIds.has(row.id)),
+			);
+		return [...new Map(rows.map((row) => [row.id, row])).values()];
+	}, [
+		bySource,
+		sourceSections,
+		searching,
+		collapsedSources,
+		sections,
+		showHiddenPackages,
+		hiddenPackages,
+		filteredPackageIds,
+	]);
+
 	const onBulkUpdateCheckboxClick = useCallback(
 		(row: PackageRowInfo, shiftKey: boolean) => {
 			const anchorId = lastSelectedPackageIdRef.current;
@@ -173,16 +255,7 @@ export const PackageListCard = memo(function PackageListCard({
 				const nextChecked = !prev.includes(row.id);
 
 				if (shiftKey && anchorId != null) {
-					const hiddenIds = new Set(hiddenPackages.map((r) => r.id));
-					const visibleOrderedPackageRows = packageRowsData.filter(
-						(r) => !hiddenIds.has(r.id) && filteredPackageIds.has(r.id),
-					);
-					if (showHiddenPackages) {
-						visibleOrderedPackageRows.push(
-							...hiddenPackages.filter((r) => filteredPackageIds.has(r.id)),
-						);
-					}
-
+					const visibleOrderedPackageRows = selectableRows;
 					const ids = visibleOrderedPackageRows.map((r) => r.id);
 					const anchorIndex = ids.indexOf(anchorId);
 					const targetIndex = ids.indexOf(row.id);
@@ -231,7 +304,7 @@ export const PackageListCard = memo(function PackageListCard({
 
 			lastSelectedPackageIdRef.current = row.id;
 		},
-		[hiddenPackages, packageRowsData, filteredPackageIds, showHiddenPackages],
+		[packageRowsData, selectableRows],
 	);
 
 	// Fix scroll position when bulk update card visibility is changed
@@ -263,6 +336,25 @@ export const PackageListCard = memo(function PackageListCard({
 		"general:source",
 	];
 
+	const renderRow = (
+		row: PackageRowInfo,
+		source?: PackageSourceOption | null,
+	) => (
+		<tr className="even:bg-secondary/30 anchor-none" key={row.id}>
+			<PackageRow
+				pkg={row}
+				organization={organization}
+				source={source ?? undefined}
+				bulkUpdateSelected={bulkUpdatePackageIds.includes(row.id)}
+				bulkUpdateAvailable={canBulkUpdate(
+					bulkUpdateMode,
+					bulkUpdateModeForPackage(row),
+				)}
+				onBulkUpdateCheckboxClick={onBulkUpdateCheckboxClick}
+			/>
+		</tr>
+	);
+
 	return (
 		<Card className="grow shrink flex shadow-none w-full">
 			<CardContent className="w-full p-2 flex flex-col gap-2 compact:p-1 compact:gap-1.5">
@@ -274,116 +366,169 @@ export const PackageListCard = memo(function PackageListCard({
 					search={search}
 					setSearch={setSearch}
 				/>
+				<div className="flex flex-wrap items-center gap-2">
+					<Button
+						type="button"
+						variant={bySource ? "default" : "secondary"}
+						role="switch"
+						aria-checked={bySource}
+						disabled={!organization.ready}
+						onClick={() =>
+							void organization
+								.change((data) => ({
+									...data,
+									groupByRepository: !data.groupByRepository,
+								}))
+								.catch(toastThrownError)
+						}
+					>
+						按资源包分组
+					</Button>
+					{!bySource && <AddResourceGroupButton organization={organization} />}
+				</div>
 				<BulkUpdateCard
 					bulkUpdateMode={bulkUpdateMode}
 					bulkUpdatePackageIds={bulkUpdatePackageIds}
 					packageRowsData={packageRowsData}
 					cancel={() => setBulkUpdatePackageIds([])}
 				/>
-				<ScrollableCardTable
-					className={"h-full rounded-md"}
-					ref={scrollTableOuterRef}
-					viewportRef={scrollTableScrollAreaRef}
+				<ResourceGroupDragContext
+					organization={organization}
+					sectionIds={sections.map(({ id }) => id)}
+					disabled={bySource || searching}
 				>
-					<thead>
-						<tr>
-							<th
-								className={
-									"sticky top-0 z-10 border-b border-primary bg-secondary text-secondary-foreground"
-								}
-							/>
-							{TABLE_HEAD.map((head, index) => (
+					<ScrollableCardTable
+						className={"h-full rounded-md"}
+						ref={scrollTableOuterRef}
+						viewportRef={scrollTableScrollAreaRef}
+					>
+						<thead>
+							<tr>
 								<th
-									// biome-ignore lint/suspicious/noArrayIndexKey: static array
-									key={index}
+									className={
+										"sticky top-0 z-10 border-b border-primary bg-secondary text-secondary-foreground"
+									}
+								/>
+								{TABLE_HEAD.map((head, index) => (
+									<th
+										// biome-ignore lint/suspicious/noArrayIndexKey: static array
+										key={index}
+										className={
+											"sticky top-0 z-10 border-b border-primary bg-secondary text-secondary-foreground px-2.5 py-1.5"
+										}
+									>
+										<small className="font-normal leading-none">
+											{tc(head)}
+										</small>
+									</th>
+								))}
+								<th
 									className={
 										"sticky top-0 z-10 border-b border-primary bg-secondary text-secondary-foreground px-2.5 py-1.5"
 									}
-								>
-									<small className="font-normal leading-none">{tc(head)}</small>
-								</th>
-							))}
-							<th
-								className={
-									"sticky top-0 z-10 border-b border-primary bg-secondary text-secondary-foreground px-2.5 py-1.5"
-								}
-							/>
-						</tr>
-					</thead>
-					<tbody>
-						{packageRowsData.map((row) => {
-							if (
-								row.visibleSources.size === 0 &&
-								row.isThereSource &&
-								!row.installed
-							)
-								return null;
-							return (
-								<tr
-									className="even:bg-secondary/30 anchor-none"
-									hidden={!filteredPackageIds.has(row.id)}
-									key={row.id}
-								>
-									<PackageRow
-										pkg={row}
-										bulkUpdateSelected={bulkUpdatePackageIds.some(
-											(id) => id === row.id,
-										)}
-										bulkUpdateAvailable={canBulkUpdate(
-											bulkUpdateMode,
-											bulkUpdateModeForPackage(row),
-										)}
-										onBulkUpdateCheckboxClick={onBulkUpdateCheckboxClick}
-									/>
-								</tr>
-							);
-						})}
-						{/* Hidden packages section */}
-						{hiddenPackages.length > 0 && (
-							<>
-								<tr
-									className="bg-secondary/50 hover:bg-secondary/70 cursor-pointer"
-									onClick={toggleShowHiddenPackages}
-								>
-									<td className="p-3.5 compact:py-1 w-1">
-										{showHiddenPackages ? (
-											<ChevronDown className="w-5 h-5" />
-										) : (
-											<ChevronRight className="w-5 h-5" />
-										)}
-									</td>
-									<td
-										colSpan={TABLE_HEAD.length + 1}
-										className="p-3.5 compact:py-1 font-medium text-sm text-muted-foreground"
-									>
-										{tc("projects:manage:hidden packages")} (
-										{visibleHiddenPackagesCount})
-									</td>
-								</tr>
-								{showHiddenPackages &&
-									hiddenPackages.map((row) => (
-										<tr
-											className="even:bg-secondary/30 anchor-none"
-											hidden={!filteredPackageIds.has(row.id)}
-											key={row.id}
-										>
-											<PackageRow
-												pkg={row}
-												bulkUpdateSelected={bulkUpdatePackageIds.some(
-													(id) => id === row.id,
-												)}
-												bulkUpdateAvailable={canBulkUpdate(
-													bulkUpdateMode,
-													bulkUpdateModeForPackage(row),
-												)}
-												onBulkUpdateCheckboxClick={onBulkUpdateCheckboxClick}
-											/>
-										</tr>
+								/>
+							</tr>
+						</thead>
+						<tbody>
+							{bySource
+								? sourceSections.map(([id, { source, rows }]) => {
+										const collapsed = !searching && collapsedSources.has(id);
+										const note =
+											source &&
+											resourceItem(
+												repositories.data,
+												repositoryOrganizationKey(source.id),
+											).note;
+										return (
+											<Fragment key={id}>
+												<tr>
+													<td colSpan={TABLE_HEAD.length + 2}>
+														<button
+															type="button"
+															className="flex w-full items-center gap-2 px-2 py-1 text-left hover:bg-secondary/50"
+															aria-expanded={!collapsed}
+															disabled={searching}
+															onClick={() =>
+																setCollapsedSources((previous) => {
+																	const next = new Set(previous);
+																	if (next.has(id)) next.delete(id);
+																	else next.add(id);
+																	return next;
+																})
+															}
+														>
+															{collapsed ? (
+																<ChevronRight className="size-4 shrink-0" />
+															) : (
+																<ChevronDown className="size-4 shrink-0" />
+															)}
+															<span>
+																{source?.id === localPackageSourceId
+																	? tc("vpm repositories:source:local")
+																	: (source?.name ?? "来源不可用")}
+															</span>
+															{note && (
+																<span className="min-w-0 overflow-hidden text-ellipsis text-sm text-muted-foreground">
+																	{note}
+																</span>
+															)}
+															<span className="ml-auto text-sm text-muted-foreground">
+																{rows.length}
+															</span>
+														</button>
+													</td>
+												</tr>
+												{!collapsed &&
+													rows.map((row) => renderRow(row, source))}
+											</Fragment>
+										);
+									})
+								: sections.map((section) => (
+										<Fragment key={section.id}>
+											<tr>
+												<td colSpan={TABLE_HEAD.length + 2}>
+													<ResourceGroupHeader
+														organization={organization}
+														section={section}
+														searching={searching}
+													/>
+												</td>
+											</tr>
+											{!section.collapsed &&
+												section.items.map((row) => renderRow(row))}
+										</Fragment>
 									))}
-							</>
-						)}
-					</tbody>
-				</ScrollableCardTable>
+							{/* Hidden packages section */}
+							{hiddenPackages.length > 0 && (
+								<>
+									<tr
+										className="bg-secondary/50 hover:bg-secondary/70 cursor-pointer"
+										onClick={toggleShowHiddenPackages}
+									>
+										<td className="p-3.5 compact:py-1 w-1">
+											{showHiddenPackages ? (
+												<ChevronDown className="w-5 h-5" />
+											) : (
+												<ChevronRight className="w-5 h-5" />
+											)}
+										</td>
+										<td
+											colSpan={TABLE_HEAD.length + 1}
+											className="p-3.5 compact:py-1 font-medium text-sm text-muted-foreground"
+										>
+											{tc("projects:manage:hidden packages")} (
+											{visibleHiddenPackagesCount})
+										</td>
+									</tr>
+									{showHiddenPackages &&
+										hiddenPackages
+											.filter((row) => filteredPackageIds.has(row.id))
+											.map((row) => renderRow(row))}
+								</>
+							)}
+						</tbody>
+					</ScrollableCardTable>
+				</ResourceGroupDragContext>
 			</CardContent>
 			{dialogForState}
 		</Card>
@@ -958,11 +1103,15 @@ function UserLocalRepositoryMenuItem({
 
 const PackageRow = memo(function PackageRow({
 	pkg,
+	organization,
+	source,
 	bulkUpdateSelected,
 	bulkUpdateAvailable,
 	onBulkUpdateCheckboxClick,
 }: {
 	pkg: PackageRowInfo;
+	organization: ResourceOrganization;
+	source?: PackageSourceOption;
 	bulkUpdateSelected: boolean;
 	bulkUpdateAvailable: boolean;
 	onBulkUpdateCheckboxClick: (pkg: PackageRowInfo, shiftKey: boolean) => void;
@@ -971,6 +1120,13 @@ const PackageRow = memo(function PackageRow({
 	const noGrowCellClass = `${cellClass} w-1`;
 	const versionNames = [...pkg.unityCompatible.keys()];
 	const latestVersion: string | undefined = versionNames[0];
+	const note = resourceItem(organization.data, pkg.id).note;
+	const hasAlternatives =
+		source &&
+		(pkg.sourceOptions.size > 1 ||
+			(pkg.adoptedSource != null && pkg.adoptedSource !== source.id));
+	const isAdopted = source?.id === pkg.adoptedSource;
+	const alternateSource = hasAlternatives && !isAdopted;
 
 	const { projectPath } = Route.useSearch();
 	const packageChange = useMutation(applyChangesMutation(projectPath));
@@ -1029,6 +1185,11 @@ const PackageRow = memo(function PackageRow({
 							className={`flex flex-col ${pkg.installed ? "" : "opacity-50"}`}
 						>
 							<p className="font-normal">{pkg.displayName}</p>
+							{note && (
+								<p className="text-sm text-muted-foreground whitespace-pre-wrap break-words">
+									{note}
+								</p>
+							)}
 							<p className="font-normal opacity-50 text-sm compact:hidden">
 								{pkg.id}
 							</p>
@@ -1045,13 +1206,45 @@ const PackageRow = memo(function PackageRow({
 				</Tooltip>
 			</td>
 			<td className={noGrowCellClass}>
-				<PackageVersionSelector pkg={pkg} />
+				{alternateSource ? (
+					<PackageInstalledInfo pkg={pkg} />
+				) : (
+					<PackageVersionSelector pkg={pkg} />
+				)}
 			</td>
 			<td className={`${cellClass} min-w-32 w-32`}>
-				<LatestPackageInfo info={pkg.latest} />
+				{alternateSource ? (
+					<span className="text-muted-foreground">—</span>
+				) : (
+					<LatestPackageInfo info={pkg.latest} />
+				)}
 			</td>
 			<td className={`${noGrowCellClass} max-w-32 overflow-hidden`}>
-				{pkg.visibleSources.size === 0 ? (
+				{hasAlternatives ? (
+					<div className="flex min-w-max items-center gap-1">
+						<span>{isAdopted ? "已采用" : "未采用"}</span>
+						<ButtonDisabledIfLoading
+							type="button"
+							size="sm"
+							variant={isAdopted ? "secondary" : "ghost"}
+							role="switch"
+							aria-label={`切换 ${pkg.displayName} 到 ${source.name}`}
+							aria-checked={isAdopted}
+							disabled={isAdopted || !source.visible}
+							onClick={() =>
+								packageChange.mutate({
+									type: "switchSource",
+									packageId: pkg.id,
+									displayName: pkg.displayName,
+									sourceId: source.id,
+									sourceName: source.name,
+								})
+							}
+						>
+							切换来源
+						</ButtonDisabledIfLoading>
+					</div>
+				) : pkg.visibleSources.size === 0 ? (
 					pkg.isThereSource ? (
 						<p>{tc("projects:manage:source not selected")}</p>
 					) : (
@@ -1079,58 +1272,66 @@ const PackageRow = memo(function PackageRow({
 			</td>
 			<td className={noGrowCellClass}>
 				<div className="flex flex-row gap-2 max-w-min">
-					{pkg.installed ? (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<ButtonDisabledIfLoading
-									variant={"ghost"}
-									size={"icon"}
-									onClick={remove}
-								>
-									<CircleMinus className={"size-5 text-destructive"} />
-								</ButtonDisabledIfLoading>
-							</TooltipTrigger>
-							<TooltipContent>
-								{tc("projects:manage:tooltip:remove packages")}
-							</TooltipContent>
-						</Tooltip>
-					) : (
-						<Tooltip>
-							<TooltipTrigger asChild>
-								<ButtonDisabledIfLoading
-									variant={"ghost"}
-									size={"icon"}
-									disabled={!latestVersion}
-									className={
-										!latestVersion ? "disabled:pointer-events-auto" : ""
-									}
-									onClick={installLatest}
-								>
-									<CirclePlus className={"size-5 text-secondary-foreground"} />
-								</ButtonDisabledIfLoading>
-							</TooltipTrigger>
-							<TooltipContent>
-								{pkg.visibleSources.size === 0 && pkg.isThereSource ? (
-									<div className="flex flex-col gap-1">
-										<p>
-											{tc(
-												"projects:manage:tooltip:select repository to install",
-											)}
-										</p>
-										<p className="text-xs opacity-75">
-											{[...pkg.sources]
-												.filter((source) => !pkg.visibleSources.has(source))
-												.join(", ")}
-										</p>
-									</div>
-								) : !latestVersion ? (
-									tc("projects:manage:tooltip:incompatible with unity")
-								) : (
-									tc("projects:manage:tooltip:add package")
-								)}
-							</TooltipContent>
-						</Tooltip>
-					)}
+					<ResourceItemActions
+						organization={organization}
+						itemKey={pkg.id}
+						itemName={pkg.displayName}
+					/>
+					{!alternateSource &&
+						(pkg.installed ? (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<ButtonDisabledIfLoading
+										variant={"ghost"}
+										size={"icon"}
+										onClick={remove}
+									>
+										<CircleMinus className={"size-5 text-destructive"} />
+									</ButtonDisabledIfLoading>
+								</TooltipTrigger>
+								<TooltipContent>
+									{tc("projects:manage:tooltip:remove packages")}
+								</TooltipContent>
+							</Tooltip>
+						) : (
+							<Tooltip>
+								<TooltipTrigger asChild>
+									<ButtonDisabledIfLoading
+										variant={"ghost"}
+										size={"icon"}
+										disabled={!latestVersion}
+										className={
+											!latestVersion ? "disabled:pointer-events-auto" : ""
+										}
+										onClick={installLatest}
+									>
+										<CirclePlus
+											className={"size-5 text-secondary-foreground"}
+										/>
+									</ButtonDisabledIfLoading>
+								</TooltipTrigger>
+								<TooltipContent>
+									{pkg.visibleSources.size === 0 && pkg.isThereSource ? (
+										<div className="flex flex-col gap-1">
+											<p>
+												{tc(
+													"projects:manage:tooltip:select repository to install",
+												)}
+											</p>
+											<p className="text-xs opacity-75">
+												{[...pkg.sources]
+													.filter((source) => !pkg.visibleSources.has(source))
+													.join(", ")}
+											</p>
+										</div>
+									) : !latestVersion ? (
+										tc("projects:manage:tooltip:incompatible with unity")
+									) : (
+										tc("projects:manage:tooltip:add package")
+									)}
+								</TooltipContent>
+							</Tooltip>
+						))}
 					<DropdownMenu>
 						<DropdownMenuTrigger asChild>
 							<Button variant={"ghost"} size={"icon"}>
@@ -1140,7 +1341,7 @@ const PackageRow = memo(function PackageRow({
 						<DropdownMenuContent>
 							<DropdownMenuItemDisabledIfLoading
 								onClick={reinstallPackage}
-								disabled={pkg.installed == null}
+								disabled={pkg.installed == null || alternateSource}
 							>
 								{tc("projects:manage:menuitem:reinstall")}
 							</DropdownMenuItemDisabledIfLoading>

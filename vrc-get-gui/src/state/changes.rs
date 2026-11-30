@@ -23,9 +23,16 @@ impl<'env> YokeData<'env> {
 
 type Data = Yoke<YokeData<'static>, Arc<PackageCollection>>;
 
+pub struct PackageSourceChange {
+    pub project_path: String,
+    pub package_id: String,
+    pub source_id: String,
+}
+
 struct ChangesStateInner {
     pub version: u32,
     pub data: Data,
+    source_change: Option<PackageSourceChange>,
 }
 
 impl ChangesStateInner {
@@ -36,7 +43,11 @@ impl ChangesStateInner {
 
     pub fn new(data: Data) -> Self {
         let version = Self::new_version();
-        Self { version, data }
+        Self {
+            version,
+            data,
+            source_change: None,
+        }
     }
 }
 
@@ -54,6 +65,7 @@ impl ChangesState {
     pub async fn build_changes<'this, F, E, T, Fut>(
         &self,
         packages: &'this PackagesVersionRef<'this>,
+        source_change: Option<PackageSourceChange>,
         f: F,
         result: impl for<'a> FnOnce(u32, &'a PendingProjectChanges<'a>) -> T,
     ) -> Result<T, E>
@@ -61,11 +73,12 @@ impl ChangesState {
         Fut: Future<Output = Result<PendingProjectChanges<'this>, E>>,
         F: FnOnce(&'this PackageCollection, &'this [PackageInfo]) -> Fut,
     {
-        let boxed = Box::new(ChangesStateInner::new(
+        let mut boxed = Box::new(ChangesStateInner::new(
             packages
                 .map_yoke(|collection, packages| f(collection, packages).map_ok(YokeData::new))
                 .await?,
         ));
+        boxed.source_change = source_change;
         let result = result(boxed.version, &boxed.data.get().changes);
         self.inner.store(Some(boxed), Ordering::SeqCst);
         Ok(result)
@@ -109,7 +122,7 @@ impl ChangesState {
         self.inner
             .take(Ordering::SeqCst)
             .filter(|loaded| loaded.version == version)
-            .map(|boxed| ChangesVersionRef::new(boxed.data))
+            .map(|boxed| ChangesVersionRef::new(boxed.data, boxed.source_change))
     }
 
     pub fn clear_cache(&self) {
@@ -120,14 +133,16 @@ impl ChangesState {
 pub struct ChangesVersionRef<'a> {
     _arc: Arc<PackageCollection>,
     data: Option<Data>,
+    pub source_change: Option<PackageSourceChange>,
     _phantom_data: PhantomData<&'a ()>,
 }
 
 impl ChangesVersionRef<'_> {
-    fn new(data: Data) -> Self {
+    fn new(data: Data, source_change: Option<PackageSourceChange>) -> Self {
         Self {
             _arc: data.backing_cart().clone(),
             data: Some(data),
+            source_change,
             _phantom_data: PhantomData,
         }
     }

@@ -284,3 +284,38 @@ pub async fn environment_set_project_organization(
     config.save().await?;
     Ok(())
 }
+
+#[tauri::command]
+#[specta::specta]
+pub fn environment_resource_organization(
+    config: State<'_, GuiConfigState>,
+    scope: crate::config::ResourceScope,
+) -> crate::config::ResourceOrganization {
+    let state = config.get();
+    match scope {
+        crate::config::ResourceScope::Packages => state.resource_organization.packages.clone(),
+        crate::config::ResourceScope::Repositories => {
+            state.resource_organization.repositories.clone()
+        }
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn environment_set_resource_organization(
+    config: State<'_, GuiConfigState>,
+    scope: crate::config::ResourceScope,
+    organization: crate::config::ResourceOrganization,
+) -> Result<(), RustError> {
+    let mut config = config.load_mut().await?;
+    match scope {
+        crate::config::ResourceScope::Packages => {
+            config.resource_organization.packages = organization
+        }
+        crate::config::ResourceScope::Repositories => {
+            config.resource_organization.repositories = organization
+        }
+    }
+    config.save().await?;
+    Ok(())
+}

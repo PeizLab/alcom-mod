@@ -61,7 +61,10 @@ import { combinePackagesAndProjectDetails } from "./-collect-package-row-info";
 import { PackageListCard } from "./-package-list-card";
 import { PageContextProvider } from "./-page-context";
 import { unityVersionChange } from "./-unity-migration";
-import { applyChangesMutation } from "./-use-package-change";
+import {
+	applyChangesMutation,
+	packageSourcePreferencesQuery,
+} from "./-use-package-change";
 
 interface SearchParams {
 	projectPath: string;
@@ -115,6 +118,7 @@ function PageBody() {
 			],
 		});
 
+	const sourcePreferences = useQuery(packageSourcePreferencesQuery);
 	const packageRowsData = useMemo(() => {
 		const packages = packagesResult.data ?? [];
 		const details = detailsResult.data ?? null;
@@ -132,8 +136,14 @@ function PageBody() {
 			hideUserPackages,
 			definedRepositories,
 			showPrereleasePackages,
+			sourcePreferences.data,
 		);
-	}, [repositoriesInfo.data, packagesResult.data, detailsResult.data]);
+	}, [
+		repositoriesInfo.data,
+		packagesResult.data,
+		detailsResult.data,
+		sourcePreferences.data,
+	]);
 
 	const queryClient = useQueryClient();
 

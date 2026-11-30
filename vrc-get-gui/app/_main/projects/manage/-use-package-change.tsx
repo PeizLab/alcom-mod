@@ -2,7 +2,7 @@ import type { DefaultError } from "@tanstack/query-core";
 import { queryOptions, type UseMutationOptions } from "@tanstack/react-query";
 import { CircleAlert } from "lucide-react";
 import type React from "react";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { DelayedButton } from "@/components/DelayedButton";
 import { ExternalLink } from "@/components/ExternalLink";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,13 @@ import {
 	DialogTitle,
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+	Select,
+	SelectContent,
+	SelectItem,
+	SelectTrigger,
+	SelectValue,
+} from "@/components/ui/select";
 import { assertNever } from "@/lib/assert-never";
 import type {
 	TauriBasePackageInfo,
@@ -42,6 +49,13 @@ export type RequestedOperation =
 			packages: TauriPackage[];
 	  }
 	| {
+			type: "switchSource";
+			packageId: string;
+			displayName: string;
+			sourceId: string;
+			sourceName: string;
+	  }
+	| {
 			type: "resolve";
 	  }
 	| {
@@ -65,6 +79,11 @@ export type RequestedOperation =
 			type: "bulkRemoved";
 			packageIds: string[];
 	  };
+
+export const packageSourcePreferencesQuery = queryOptions({
+	queryKey: ["environmentPackageSourcePreferences"],
+	queryFn: () => commands.environmentPackageSourcePreferences(),
+});
 
 function environmentPackages(projectPath: string) {
 	return queryOptions({
@@ -95,7 +114,9 @@ export function applyChangesMutation(projectPath: string) {
 			console.error(e);
 			toastThrownError(e);
 		},
-		onSettled: async () => {
+		onSettled: async (_data, _error, operation) => {
+			if (operation.type === "switchSource")
+				await queryClient.invalidateQueries(packageSourcePreferencesQuery);
 			document.dispatchEvent(new Event("post-package-changes"));
 			await queryClient.invalidateQueries({
 				queryKey: ["projectDetails", projectPath],
@@ -116,6 +137,10 @@ export async function applyChanges(
 			environmentPackages(projectPath).queryKey,
 		)?.installed_packages;
 
+		if (operation.type === "switchSource") {
+			await switchPackageSource(projectPath, operation, existingPackages);
+			return;
+		}
 		const changes = await createChanges(projectPath, operation);
 		if (
 			!(await openSingleDialog(ProjectChangesDialog, {
@@ -142,9 +167,101 @@ export async function applyChanges(
 	}
 }
 
+async function switchPackageSource(
+	projectPath: string,
+	operation: Extract<RequestedOperation, { type: "switchSource" }>,
+	existingPackages: [string, TauriBasePackageInfo][] | undefined,
+) {
+	const request = (version: string | null) =>
+		commands.projectSwitchPackageSource(
+			projectPath,
+			operation.packageId,
+			operation.sourceId,
+			version,
+		);
+	let result = await request(null);
+	if (result.type === "NeedsVersion") {
+		const version = await openSingleDialog(SourceVersionDialog, {
+			displayName: operation.displayName,
+			sourceName: operation.sourceName,
+			versions: result.versions,
+		});
+		if (!version) return;
+		result = await request(version);
+		if (result.type === "NeedsVersion")
+			throw new Error("这个版本已无法从所选来源安装");
+	}
+
+	if (result.type === "PendingChanges") {
+		const { changes } = result;
+		const needsReview =
+			changes.conflicts.length > 0 ||
+			changes.package_changes.some(([id]) => id !== operation.packageId) ||
+			changes.remove_legacy_files.length > 0 ||
+			changes.remove_legacy_folders.length > 0;
+		if (
+			needsReview &&
+			!(await openSingleDialog(ProjectChangesDialog, {
+				changes,
+				existingPackages,
+			}))
+		)
+			return;
+		await commands.projectApplyPendingChanges(
+			projectPath,
+			changes.changes_version,
+		);
+	}
+	showToast(operation);
+}
+
+function SourceVersionDialog({
+	displayName,
+	sourceName,
+	versions,
+	dialog,
+}: {
+	displayName: string;
+	sourceName: string;
+	versions: string[];
+	dialog: DialogContext<string | null>;
+}) {
+	const [version, setVersion] = useState("");
+	return (
+		<>
+			<DialogHeader>
+				<DialogTitle>为「{displayName}」选择版本</DialogTitle>
+				<DialogDescription>
+					「{sourceName}」没有当前安装的版本。请选择要重装的版本。
+				</DialogDescription>
+			</DialogHeader>
+			<Select value={version} onValueChange={setVersion}>
+				<SelectTrigger aria-label="重装版本">
+					<SelectValue placeholder="选择版本" />
+				</SelectTrigger>
+				<SelectContent>
+					{versions.map((item) => (
+						<SelectItem value={item} key={item}>
+							{item}
+						</SelectItem>
+					))}
+				</SelectContent>
+			</Select>
+			<DialogFooter>
+				<Button variant="secondary" onClick={() => dialog.close(null)}>
+					{tc("general:button:cancel")}
+				</Button>
+				<Button disabled={!version} onClick={() => dialog.close(version)}>
+					重装并切换来源
+				</Button>
+			</DialogFooter>
+		</>
+	);
+}
+
 function createChanges(
 	projectPath: string,
-	operation: RequestedOperation,
+	operation: Exclude<RequestedOperation, { type: "switchSource" }>,
 ): Promise<TauriPendingProjectChanges> {
 	switch (operation.type) {
 		case "install":
@@ -206,6 +323,9 @@ function showToast(requested: RequestedOperation) {
 					name: requested.displayName,
 				}),
 			);
+			break;
+		case "switchSource":
+			toastSuccess("已切换「" + requested.displayName + "」的来源");
 			break;
 		case "resolve":
 			toastSuccess(tt("projects:manage:toast:resolved"));

@@ -53,6 +53,10 @@ pub struct GuiConfig {
     pub favorite_templates: Vec<String>,
     #[serde(flatten)]
     pub project_organization: ProjectOrganization,
+    #[serde(default)]
+    pub resource_organization: ResourceOrganizers,
+    #[serde(default)]
+    pub package_source_preferences: std::collections::BTreeMap<String, String>,
     #[serde(flatten)]
     pub other_fields: std::collections::BTreeMap<String, serde_json::Value>,
     /// The lastly used template, this will be the initially selected template
@@ -80,6 +84,47 @@ pub struct ProjectGroup {
     pub collapsed: bool,
     #[serde(default)]
     pub order: i32,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResourceOrganizers {
+    pub packages: ResourceOrganization,
+    pub repositories: ResourceOrganization,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum ResourceScope {
+    Packages,
+    Repositories,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, specta::Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ResourceOrganization {
+    pub groups: Vec<ResourceGroup>,
+    pub order: Vec<String>,
+    pub favorites_collapsed: bool,
+    pub ungrouped_collapsed: bool,
+    pub group_by_repository: bool,
+    pub items: std::collections::BTreeMap<String, ResourceItem>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+pub struct ResourceGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, specta::Type)]
+#[serde(default)]
+pub struct ResourceItem {
+    pub favorite: bool,
+    pub note: String,
+    pub groups: Vec<String>,
 }
 
 #[derive(Copy, Clone, Debug, Serialize, Deserialize, Default, specta::Type)]
@@ -115,6 +160,8 @@ impl Default for GuiConfig {
             exclude_vpm_packages_from_backup: false,
             favorite_templates: vec![],
             project_organization: ProjectOrganization::default(),
+            resource_organization: ResourceOrganizers::default(),
+            package_source_preferences: Default::default(),
             other_fields: Default::default(),
             last_used_template: None,
         }

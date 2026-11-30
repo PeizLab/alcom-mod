@@ -79,6 +79,8 @@ export const commands = {
 	environmentIsLoadingFromUnityHubInProgress: () => __TAURI_INVOKE<boolean>("environment_is_loading_from_unity_hub_in_progress"),
 	environmentWaitForUnityHubUpdate: () => __TAURI_INVOKE<void>("environment_wait_for_unity_hub_update"),
 	projectDetails: (projectPath: string) => __TAURI_INVOKE<TauriProjectDetails>("project_details", { projectPath }),
+	environmentPackageSourcePreferences: () => __TAURI_INVOKE<Record<string, string>>("environment_package_source_preferences"),
+	projectSwitchPackageSource: (projectPath: string, packageId: string, sourceId: string, packageVersion: string | null) => __TAURI_INVOKE<TauriPackageSourceSwitch>("project_switch_package_source", { projectPath, packageId, sourceId, packageVersion }),
 	projectInstallPackages: (projectPath: string, installs: ([string, string])[]) => __TAURI_INVOKE<TauriPendingProjectChanges>("project_install_packages", { projectPath, installs }),
 	projectReinstallPackages: (projectPath: string, packageIds: string[]) => __TAURI_INVOKE<TauriPendingProjectChanges>("project_reinstall_packages", { projectPath, packageIds }),
 	projectResolve: (projectPath: string) => __TAURI_INVOKE<TauriPendingProjectChanges>("project_resolve", { projectPath }),
@@ -302,6 +304,8 @@ export type TauriPackage = {
 } & (TauriBasePackageInfo);
 
 export type TauriPackageChange = ({ InstallNew: TauriBasePackageInfo }) & { Remove?: never } | ({ Remove: TauriRemoveReason }) & { InstallNew?: never };
+
+export type TauriPackageSourceSwitch = { type: "Saved" } | { type: "NeedsVersion"; versions: string[] } | { type: "PendingChanges"; changes: TauriPendingProjectChanges };
 
 export type TauriPackageSource = "LocalUser" | { Remote: {
 	id: string,

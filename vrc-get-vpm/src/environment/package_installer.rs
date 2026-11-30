@@ -8,6 +8,8 @@ use futures::prelude::*;
 use hex::FromHex;
 use indexmap::IndexMap;
 use log::debug;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::pin::pin;
@@ -16,11 +18,21 @@ use url::Url;
 pub struct PackageInstaller<'a, T: HttpClient> {
     pub(super) io: &'a DefaultEnvironmentIo,
     pub(super) http: Option<&'a T>,
+    source_specific_packages: HashSet<&'a str>,
 }
 
 impl<'a, T: HttpClient> PackageInstaller<'a, T> {
     pub fn new(io: &'a DefaultEnvironmentIo, http: Option<&'a T>) -> Self {
-        Self { io, http }
+        Self {
+            io,
+            http,
+            source_specific_packages: HashSet::new(),
+        }
+    }
+
+    pub fn with_source_specific_cache(mut self, packages: HashSet<&'a str>) -> Self {
+        self.source_specific_packages = packages;
+        self
     }
 }
 
@@ -41,7 +53,14 @@ impl<T: HttpClient> crate::PackageInstaller for PackageInstaller<'_, T> {
         );
         match package.inner {
             PackageInfoInner::Remote(package, user_repo) => {
-                let zip_file = get_package(self.io, self.http, user_repo, package).await?;
+                let zip_file = get_package(
+                    self.io,
+                    self.http,
+                    user_repo,
+                    package,
+                    self.source_specific_packages.contains(package.name()),
+                )
+                .await?;
 
                 // downloading may take a long time, so check abort again
                 abort.check()?;
@@ -85,8 +104,25 @@ async fn get_package<T: HttpClient>(
     http: Option<&T>,
     repository: &LocalCachedRepository,
     package: &PackageManifest,
+    source_specific: bool,
 ) -> io::Result<TokioFile> {
-    let zip_file_name = format!("vrc-get-{}-{}.zip", package.name(), package.version());
+    let source_suffix = if source_specific {
+        let mut hash = Sha256::new();
+        hash.update(repository.id().unwrap_or_default());
+        hash.update([0]);
+        hash.update(repository.url().map(Url::as_str).unwrap_or_default());
+        hash.update([0]);
+        hash.update(package.url().map(Url::as_str).unwrap_or_default());
+        format!("-{}", hex::encode(hash.finalize()))
+    } else {
+        String::new()
+    };
+    let zip_file_name = format!(
+        "vrc-get-{}-{}{}.zip",
+        package.name(),
+        package.version(),
+        source_suffix
+    );
     let zip_path = PathBuf::from(format!(
         "{REPO_CACHE_FOLDER}/{}/{}",
         package.name(),

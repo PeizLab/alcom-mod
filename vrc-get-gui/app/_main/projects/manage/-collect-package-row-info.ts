@@ -34,6 +34,20 @@ type UrlInfo = {
 	source: TauriVersion | null;
 };
 
+export type PackageSourceOption = {
+	id: string;
+	name: string;
+	visible: boolean;
+};
+
+export const localPackageSourceId = "__local_user_packages__";
+
+function packageSourceId(pkg: TauriPackage) {
+	return pkg.source === "LocalUser"
+		? localPackageSourceId
+		: pkg.source.Remote.id;
+}
+
 export interface PackageRowInfo {
 	id: string;
 	infoSource: TauriVersion;
@@ -43,6 +57,8 @@ export interface PackageRowInfo {
 	unityCompatible: Map<string, TauriPackage>;
 	unityIncompatible: Map<string, TauriPackage>;
 	sources: Set<string>;
+	sourceOptions: Map<string, PackageSourceOption>;
+	adoptedSource: string | null;
 	isThereSource: boolean; // this will be true even if all sources are hidden
 	visibleSources: Set<string>;
 	installed: null | {
@@ -62,6 +78,7 @@ export function combinePackagesAndProjectDetails(
 	hideLocalUserPackages?: boolean,
 	definedRepositories: TauriUserRepository[] = [],
 	showPrereleasePackages = false,
+	sourcePreferences: Record<string, string> = {},
 ): PackageRowInfo[] {
 	const hiddenRepositoriesSet = new Set(hiddenRepositories ?? []);
 
@@ -155,6 +172,13 @@ export function combinePackagesAndProjectDetails(
 					unityCompatible: new Map(),
 					unityIncompatible: new Map(),
 					sources: new Set(),
+					sourceOptions: new Map(),
+					adoptedSource: Object.prototype.hasOwnProperty.call(
+						sourcePreferences,
+						pkg.name,
+					)
+						? sourcePreferences[pkg.name]
+						: null,
 					isThereSource: false,
 					visibleSources: new Set(),
 					installed: null,
@@ -168,9 +192,21 @@ export function combinePackagesAndProjectDetails(
 		return packageRowInfo;
 	};
 
+	function addSourceOption(
+		row: PackageRowInfo,
+		pkg: TauriPackage,
+		visible: boolean,
+	) {
+		const id = packageSourceId(pkg);
+		const name =
+			pkg.source === "LocalUser" ? "User" : pkg.source.Remote.display_name;
+		row.sourceOptions.set(id, { id, name, visible });
+	}
+
 	function addPackage(pkg: TauriPackage) {
 		const packageRowInfo = getRowInfo(pkg);
 		packageRowInfo.isThereSource = true;
+		addSourceOption(packageRowInfo, pkg, true);
 
 		setUrlInfo(packageRowInfo, "changelogUrl", pkg.changelog_url, pkg.version);
 		setUrlInfo(
@@ -189,10 +225,15 @@ export function combinePackagesAndProjectDetails(
 			packageRowInfo.keywords = pkg.keywords;
 		}
 
-		if (project == null || isUnityCompatible(pkg, project.unity)) {
-			packageRowInfo.unityCompatible.set(toVersionString(pkg.version), pkg);
-		} else {
-			packageRowInfo.unityIncompatible.set(toVersionString(pkg.version), pkg);
+		if (
+			!packageRowInfo.adoptedSource ||
+			packageRowInfo.adoptedSource === packageSourceId(pkg)
+		) {
+			if (project == null || isUnityCompatible(pkg, project.unity)) {
+				packageRowInfo.unityCompatible.set(toVersionString(pkg.version), pkg);
+			} else {
+				packageRowInfo.unityIncompatible.set(toVersionString(pkg.version), pkg);
+			}
 		}
 
 		if (pkg.source === "LocalUser") {
@@ -215,6 +256,7 @@ export function combinePackagesAndProjectDetails(
 	hiddenUserPackages.forEach((pkg) => {
 		const packageRowInfo = getRowInfo(pkg);
 		packageRowInfo.isThereSource = true;
+		addSourceOption(packageRowInfo, pkg, false);
 		if (pkg.source === "LocalUser") {
 			packageRowInfo.sources.add("User");
 		}
@@ -238,6 +280,7 @@ export function combinePackagesAndProjectDetails(
 		packages.forEach((pkg) => {
 			const packageRowInfo = getRowInfo(pkg);
 			packageRowInfo.isThereSource = true;
+			addSourceOption(packageRowInfo, pkg, false);
 			if (pkg.source !== "LocalUser") {
 				packageRowInfo.sources.add(pkg.source.Remote.display_name);
 			}
@@ -261,6 +304,12 @@ export function combinePackagesAndProjectDetails(
 	// set latest info
 	for (const value of packagesTable.values()) {
 		const hasLatest = value.unityCompatible.values().next();
+		if (!value.adoptedSource) {
+			const fallback = hasLatest.done
+				? value.unityIncompatible.values().next().value
+				: hasLatest.value;
+			if (fallback) value.adoptedSource = packageSourceId(fallback);
+		}
 		if (!hasLatest.done) {
 			const latestPackage = hasLatest.value;
 			let hasUnityIncompatibleLatest = false;

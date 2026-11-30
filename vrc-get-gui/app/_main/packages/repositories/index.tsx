@@ -39,7 +39,14 @@ import {
 	useState,
 } from "react";
 import { HNavBar, VStack } from "@/components/layout";
+import {
+	AddResourceGroupButton,
+	ResourceGroupDragContext,
+	ResourceGroupHeader,
+	ResourceItemActions,
+} from "@/components/ResourceOrganization";
 import { ScrollableCardTable } from "@/components/ScrollableCardTable";
+import { SearchBox } from "@/components/SearchBox";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogFooter, DialogTitle } from "@/components/ui/dialog";
@@ -59,6 +66,13 @@ import { commands } from "@/lib/bindings";
 import { type DialogContext, openSingleDialog } from "@/lib/dialog";
 import { tc, tt } from "@/lib/i18n";
 import { usePrevPathName } from "@/lib/prev-page";
+import {
+	repositoryOrganizationKey,
+	resourceItem,
+	resourceSections,
+	useResourceOrganization,
+	type ResourceOrganization,
+} from "@/lib/resource-organization";
 import { toastThrownError } from "@/lib/toast";
 import { useTauriListen } from "@/lib/use-tauri-listen";
 import { cn } from "@/lib/utils";
@@ -175,6 +189,9 @@ function computeSlotKey(repo: TauriUserRepository, used: Set<string>): string {
 
 function PageBody() {
 	const result = useQuery(environmentRepositoriesInfo);
+	const organization = useResourceOrganization("repositories");
+	const [priorityMode, setPriorityMode] = useState(false);
+	const [search, setSearch] = useState("");
 
 	const exportRepositories = useMutation({
 		mutationFn: async () => await commands.environmentExportRepositories(),
@@ -265,6 +282,7 @@ function PageBody() {
 	}, [userRepoByListId]);
 
 	const [activeId, setActiveId] = useState<string | null>(null);
+	const activeRepo = activeId ? userRepoByListId.get(activeId) : undefined;
 	const [overId, setOverId] = useState<string | null>(null);
 	const [columnWidths, setColumnWidths] = useState<number[]>([]);
 	const theadRowRef = useRef<HTMLTableRowElement>(null);
@@ -332,18 +350,9 @@ function PageBody() {
 				environmentRepositoriesInfo.queryKey,
 			);
 			if (data !== undefined) {
-				let hidden_user_repositories: string[];
-				if (shown) {
-					if (data.hidden_user_repositories.includes(id)) {
-						hidden_user_repositories = data.hidden_user_repositories;
-					} else {
-						hidden_user_repositories = [...data.hidden_user_repositories, id];
-					}
-				} else {
-					hidden_user_repositories = data.hidden_user_repositories.filter(
-						(x) => x !== id,
-					);
-				}
+				const hidden_user_repositories = shown
+					? data.hidden_user_repositories.filter((item) => item !== id)
+					: [...new Set([...data.hidden_user_repositories, id])];
 
 				queryClient.setQueryData(environmentRepositoriesInfo.queryKey, {
 					...data,
@@ -421,7 +430,28 @@ function PageBody() {
 				<div style={activeId !== null ? { pointerEvents: "none" } : undefined}>
 					<HNavBar
 						className="shrink-0"
-						leading={<HeadingPageName pageType={"/packages/repositories"} />}
+						leading={
+							<>
+								<HeadingPageName pageType={"/packages/repositories"} />
+								{!priorityMode && (
+									<>
+										<SearchBox
+											className="min-w-36 flex-1"
+											value={search}
+											onChange={(event) => setSearch(event.target.value)}
+										/>
+										<AddResourceGroupButton organization={organization} />
+									</>
+								)}
+								<Button
+									variant="ghost"
+									type="button"
+									onClick={() => setPriorityMode(!priorityMode)}
+								>
+									{priorityMode ? "返回分类" : "排列仓库优先级"}
+								</Button>
+							</>
+						}
 						trailing={
 							<DropdownMenu>
 								<div className={"flex divide-x"}>
@@ -457,22 +487,21 @@ function PageBody() {
 				<main
 					className={`shrink overflow-hidden flex w-full h-full ${bodyAnimation}`}
 				>
-					<ScrollableCardTable
-						className={"h-full w-full"}
-						viewportRef={scrollViewportRef}
-					>
-						<RepositoryTableBody
-							orderedListIds={orderedListIds}
-							userRepoByListId={userRepoByListId}
-							hiddenUserRepos={hiddenUserRepos}
-							theadRowRef={theadRowRef}
-							guiAnimation={guiAnimation}
-							onToggleVisibility={(id, shown) =>
-								setHideRepository.mutate({ id, shown })
-							}
-							isDragActive={activeId !== null}
-						/>
-					</ScrollableCardTable>
+					<RepositoryTable
+						scrollViewportRef={scrollViewportRef}
+						orderedListIds={orderedListIds}
+						userRepoByListId={userRepoByListId}
+						hiddenUserRepos={hiddenUserRepos}
+						theadRowRef={theadRowRef}
+						guiAnimation={guiAnimation}
+						onToggleVisibility={(id, shown) =>
+							setHideRepository.mutate({ id, shown })
+						}
+						isDragActive={activeId !== null}
+						organization={organization}
+						priorityMode={priorityMode}
+						search={search}
+					/>
 				</main>
 			</VStack>
 			<DragOverlay
@@ -481,7 +510,15 @@ function PageBody() {
 			>
 				{activeId ? (
 					<RepositoryDragOverlay
-						repo={userRepoByListId.get(activeId)}
+						repo={activeRepo}
+						note={
+							activeRepo
+								? resourceItem(
+										organization.data,
+										repositoryOrganizationKey(activeRepo.id, activeRepo.url),
+									).note
+								: undefined
+						}
 						selected={
 							!hiddenUserRepos.has(userRepoByListId.get(activeId)?.id ?? "")
 						}
@@ -495,7 +532,17 @@ function PageBody() {
 	);
 }
 
-function RepositoryTableBody({
+type RepositoryEntry = {
+	rowKey: string;
+	listId?: string;
+	id: string;
+	index?: number;
+	displayName: string;
+	url: string | null;
+};
+
+function RepositoryTable({
+	scrollViewportRef,
 	orderedListIds,
 	userRepoByListId,
 	hiddenUserRepos,
@@ -503,7 +550,11 @@ function RepositoryTableBody({
 	guiAnimation,
 	onToggleVisibility,
 	isDragActive,
+	organization,
+	priorityMode,
+	search,
 }: {
+	scrollViewportRef: React.RefObject<HTMLDivElement | null>;
 	orderedListIds: string[];
 	userRepoByListId: Map<string, UserRepoWithListId>;
 	hiddenUserRepos: Set<string>;
@@ -511,74 +562,149 @@ function RepositoryTableBody({
 	guiAnimation: boolean;
 	onToggleVisibility: (id: string, shown: boolean) => void;
 	isDragActive: boolean;
+	organization: ResourceOrganization;
+	priorityMode: boolean;
+	search: string;
 }) {
-	return (
-		<>
+	const rows: RepositoryEntry[] = [
+		{
+			rowKey: "official",
+			id: "com.vrchat.repos.official",
+			url: "https://packages.vrchat.com/official?download",
+			displayName: tt("vpm repositories:source:official"),
+		},
+		{
+			rowKey: "curated",
+			id: "com.vrchat.repos.curated",
+			url: "https://packages.vrchat.com/curated?download",
+			displayName: tt("vpm repositories:source:curated"),
+		},
+	];
+	for (const listId of orderedListIds) {
+		const repo = userRepoByListId.get(listId);
+		if (repo)
+			rows.push({
+				rowKey: listId,
+				listId,
+				id: repo.id,
+				index: repo.index,
+				displayName: repo.display_name,
+				url: repo.url,
+			});
+	}
+	const keyFor = (repo: RepositoryEntry) =>
+		repositoryOrganizationKey(repo.id, repo.url);
+	const keyword = search.trim().toLowerCase();
+	const sections = resourceSections(
+		organization.data,
+		keyword
+			? rows.filter((repo) =>
+					[
+						repo.displayName,
+						repo.url,
+						resourceItem(organization.data, keyFor(repo)).note,
+					].some((value) => value?.toLowerCase().includes(keyword)),
+				)
+			: rows,
+		keyFor,
+		Boolean(keyword),
+	);
+
+	const renderRow = (
+		repo: RepositoryEntry,
+		index: number,
+		sectionId?: string,
+	) => {
+		const rowKey = sectionId ? [sectionId, repo.rowKey].join(":") : repo.rowKey;
+		return (
+			<RepositoryRow
+				key={rowKey}
+				listId={repo.listId}
+				rowKey={rowKey}
+				repoId={repo.id}
+				repoIndex={repo.index}
+				displayName={repo.displayName}
+				url={repo.url}
+				hiddenUserRepos={hiddenUserRepos}
+				canRemove={repo.listId !== undefined}
+				rowIndex={index}
+				guiAnimation={guiAnimation}
+				onToggleVisibility={onToggleVisibility}
+				isDragActive={isDragActive}
+				reorderEnabled={priorityMode}
+				note={resourceItem(organization.data, keyFor(repo)).note}
+				organizationActions={
+					!priorityMode &&
+					organization.ready && (
+						<ResourceItemActions
+							organization={organization}
+							itemKey={keyFor(repo)}
+							itemName={repo.displayName}
+						/>
+					)
+				}
+			/>
+		);
+	};
+
+	const table = (
+		<ScrollableCardTable
+			className="h-full w-full"
+			viewportRef={scrollViewportRef}
+		>
 			<thead>
 				<tr ref={theadRowRef}>
 					{TABLE_HEAD.map((head, index) => (
 						<th
 							// biome-ignore lint/suspicious/noArrayIndexKey: static array
 							key={index}
-							className={
-								"sticky top-0 z-10 border-b border-primary bg-secondary text-secondary-foreground px-2.5 py-1.5"
-							}
+							className="sticky top-0 z-10 border-b border-primary bg-secondary text-secondary-foreground px-2.5 py-1.5"
 						>
 							<small className="font-normal leading-none">{tc(head)}</small>
 						</th>
 					))}
 				</tr>
 			</thead>
-			<tbody>
-				<RepositoryRow
-					repoId={"com.vrchat.repos.official"}
-					url={"https://packages.vrchat.com/official?download"}
-					displayName={tt("vpm repositories:source:official")}
-					hiddenUserRepos={hiddenUserRepos}
-					canRemove={false}
-					rowIndex={0}
-					guiAnimation={guiAnimation}
-					onToggleVisibility={onToggleVisibility}
-					isDragActive={isDragActive}
-				/>
-				<RepositoryRow
-					repoId={"com.vrchat.repos.curated"}
-					url={"https://packages.vrchat.com/curated?download"}
-					displayName={tt("vpm repositories:source:curated")}
-					hiddenUserRepos={hiddenUserRepos}
-					className={"border-b border-primary/10"}
-					canRemove={false}
-					rowIndex={1}
-					guiAnimation={guiAnimation}
-					onToggleVisibility={onToggleVisibility}
-					isDragActive={isDragActive}
-				/>
-				<SortableContext
-					items={orderedListIds}
-					strategy={verticalListSortingStrategy}
-				>
-					{orderedListIds.map((listId, index) => {
-						const repo = userRepoByListId.get(listId);
-						if (!repo) return null;
-						return (
-							<RepositoryRow
-								key={listId}
-								listId={listId}
-								repoId={repo.id}
-								repoIndex={repo.index}
-								displayName={repo.display_name}
-								url={repo.url}
-								hiddenUserRepos={hiddenUserRepos}
-								rowIndex={2 + index}
-								guiAnimation={guiAnimation}
-								onToggleVisibility={onToggleVisibility}
-								isDragActive={isDragActive}
-							/>
-						);
-					})}
-				</SortableContext>
-			</tbody>
-		</>
+			{priorityMode ? (
+				<tbody>
+					<SortableContext
+						items={orderedListIds}
+						strategy={verticalListSortingStrategy}
+					>
+						{rows.map((repo, index) => renderRow(repo, index))}
+					</SortableContext>
+				</tbody>
+			) : (
+				sections.map((section) => (
+					<tbody key={section.id}>
+						<tr>
+							<td colSpan={TABLE_HEAD.length}>
+								<ResourceGroupHeader
+									organization={organization}
+									section={section}
+									searching={Boolean(keyword)}
+								/>
+							</td>
+						</tr>
+						{!section.collapsed &&
+							section.items.map((repo, index) =>
+								renderRow(repo, index, section.id),
+							)}
+					</tbody>
+				))
+			)}
+		</ScrollableCardTable>
+	);
+	return priorityMode ? (
+		table
+	) : (
+		<ResourceGroupDragContext
+			organization={organization}
+			sectionIds={sections.map((section) => section.id)}
+			disabled={Boolean(keyword) || !organization.ready}
+		>
+			{table}
+		</ResourceGroupDragContext>
 	);
 }
 
@@ -592,6 +718,9 @@ function RepositoryRowCells({
 	selected,
 	onCheckedChange,
 	onRemove,
+	note,
+	organizationActions,
+	reorderEnabled,
 	dragListeners,
 	dragAttributes,
 }: {
@@ -602,6 +731,9 @@ function RepositoryRowCells({
 	selected: boolean;
 	onCheckedChange?: (shown: boolean) => void;
 	onRemove?: () => void;
+	note?: string;
+	organizationActions?: React.ReactNode;
+	reorderEnabled: boolean;
 	dragListeners?: ReturnType<typeof useSortable>["listeners"];
 	dragAttributes?: ReturnType<typeof useSortable>["attributes"];
 }) {
@@ -631,52 +763,62 @@ function RepositoryRowCells({
 				) : (
 					<p className="font-normal">{displayName}</p>
 				)}
+				{note && (
+					<p className="mt-0.5 max-w-72 break-words text-xs text-muted-foreground">
+						{note}
+					</p>
+				)}
 			</td>
 			<td className={CELL_CLASS}>
 				<p className="font-normal">{url}</p>
 			</td>
 			<td className={`${CELL_CLASS} w-0`}>
-				{interactive ? (
-					<Tooltip>
-						<TooltipTrigger asChild={canRemove}>
-							<Button
-								disabled={!canRemove}
-								onClick={onRemove}
-								variant={"ghost"}
-								size={"icon"}
-							>
-								<CircleX className={"size-5 text-destructive"} />
-							</Button>
-						</TooltipTrigger>
-						<TooltipContent>
-							{canRemove
-								? tc("vpm repositories:remove repository")
-								: tc(
-										"vpm repositories:tooltip:remove curated or official repository",
-									)}
-						</TooltipContent>
-					</Tooltip>
-				) : (
-					<Button variant={"ghost"} size={"icon"} disabled>
-						<CircleX className={"size-5 text-destructive"} />
-					</Button>
-				)}
+				<div className="flex items-center gap-1">
+					{organizationActions}
+					{interactive ? (
+						<Tooltip>
+							<TooltipTrigger asChild={canRemove}>
+								<Button
+									disabled={!canRemove}
+									onClick={onRemove}
+									variant={"ghost"}
+									size={"icon"}
+								>
+									<CircleX className={"size-5 text-destructive"} />
+								</Button>
+							</TooltipTrigger>
+							<TooltipContent>
+								{canRemove
+									? tc("vpm repositories:remove repository")
+									: tc(
+											"vpm repositories:tooltip:remove curated or official repository",
+										)}
+							</TooltipContent>
+						</Tooltip>
+					) : (
+						<Button variant={"ghost"} size={"icon"} disabled>
+							<CircleX className={"size-5 text-destructive"} />
+						</Button>
+					)}
+				</div>
 			</td>
 			<td
 				className={cn(
 					CELL_CLASS,
 					"w-0",
-					canRemove ? "cursor-move" : "cursor-not-allowed",
+					reorderEnabled && (canRemove ? "cursor-move" : "cursor-not-allowed"),
 				)}
 				{...(canRemove ? dragListeners : undefined)}
 				{...(canRemove ? dragAttributes : undefined)}
 			>
-				<GripVertical
-					className={cn(
-						"size-5 text-muted-foreground",
-						!canRemove && "opacity-50",
-					)}
-				/>
+				{reorderEnabled && (
+					<GripVertical
+						className={cn(
+							"size-5 text-muted-foreground",
+							!canRemove && "opacity-50",
+						)}
+					/>
+				)}
 			</td>
 		</>
 	);
@@ -684,30 +826,36 @@ function RepositoryRowCells({
 
 function RepositoryRow({
 	listId,
+	rowKey,
 	repoId,
 	repoIndex,
 	displayName,
 	url,
 	hiddenUserRepos,
-	className,
-	canRemove = true,
+	canRemove,
 	rowIndex,
 	guiAnimation,
 	onToggleVisibility,
 	isDragActive,
+	reorderEnabled,
+	note,
+	organizationActions,
 }: {
 	listId?: string;
+	rowKey: string;
 	repoId: TauriUserRepository["id"];
 	repoIndex?: number;
 	displayName: TauriUserRepository["display_name"];
 	url: TauriUserRepository["url"];
 	hiddenUserRepos: Set<string>;
-	className?: string;
-	canRemove?: boolean;
+	canRemove: boolean;
 	rowIndex: number;
 	guiAnimation: boolean;
 	onToggleVisibility: (id: string, shown: boolean) => void;
 	isDragActive: boolean;
+	reorderEnabled: boolean;
+	note: string;
+	organizationActions?: React.ReactNode;
 }) {
 	const labelId = useId();
 
@@ -718,7 +866,13 @@ function RepositoryRow({
 		transform,
 		transition,
 		isDragging,
-	} = useSortable({ id: listId ?? repoId, disabled: !canRemove });
+	} = useSortable({
+		id: reorderEnabled && listId ? listId : rowKey,
+		disabled: {
+			draggable: !reorderEnabled || !canRemove,
+			droppable: !reorderEnabled || !canRemove,
+		},
+	});
 
 	const visualIndex = useMemo(() => {
 		if (isDragging) return rowIndex;
@@ -748,7 +902,7 @@ function RepositoryRow({
 		<tr
 			ref={setNodeRef}
 			style={dragStyle}
-			className={cn(visualIndex % 2 === 1 ? "bg-secondary/30" : "", className)}
+			className={visualIndex % 2 === 1 ? "bg-secondary/30" : ""}
 		>
 			<RepositoryRowCells
 				labelId={labelId}
@@ -764,8 +918,11 @@ function RepositoryRow({
 						id: repoId,
 					})
 				}
-				dragListeners={listeners}
-				dragAttributes={attributes}
+				note={note}
+				organizationActions={organizationActions}
+				reorderEnabled={reorderEnabled}
+				dragListeners={reorderEnabled ? listeners : undefined}
+				dragAttributes={reorderEnabled ? attributes : undefined}
 			/>
 		</tr>
 	);
@@ -773,12 +930,14 @@ function RepositoryRow({
 
 function RepositoryDragOverlay({
 	repo,
+	note,
 	selected,
 	columnWidths,
 	visualIndex,
 	guiAnimation,
 }: {
 	repo: TauriUserRepository | undefined;
+	note?: string;
 	selected: boolean;
 	columnWidths: number[];
 	visualIndex: number;
@@ -813,7 +972,9 @@ function RepositoryDragOverlay({
 					<RepositoryRowCells
 						displayName={repo.display_name}
 						url={repo.url}
+						note={note}
 						canRemove={true}
+						reorderEnabled
 						selected={selected}
 					/>
 				</tr>

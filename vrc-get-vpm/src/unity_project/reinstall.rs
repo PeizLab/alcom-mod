@@ -2,8 +2,8 @@ use std::fmt;
 
 use crate::unity_project::package_resolution::MissingDependencies;
 use crate::unity_project::{PendingProjectChanges, pending_project_changes};
-use crate::version::VersionRange;
-use crate::{PackageCollection, UnityProject, VersionSelector};
+use crate::version::{Version, VersionRange};
+use crate::{PackageCollection, PackageInfo, UnityProject, VersionSelector};
 
 #[derive(Debug)]
 #[non_exhaustive]
@@ -46,6 +46,17 @@ impl UnityProject {
         env: &'env impl PackageCollection,
         packages: &[&str],
     ) -> Result<PendingProjectChanges<'env>, ReinstalPackagesError> {
+        self.reinstall_request_with(packages, |name, version| {
+            env.find_package_by_name(name, VersionSelector::specific_version(version))
+        })
+        .await
+    }
+
+    pub async fn reinstall_request_with<'env>(
+        &self,
+        packages: &[&str],
+        find_package: impl Fn(&str, &Version) -> Option<PackageInfo<'env>>,
+    ) -> Result<PendingProjectChanges<'env>, ReinstalPackagesError> {
         let mut changes = pending_project_changes::Builder::new();
         let mut missing_dependencies = MissingDependencies::new();
 
@@ -56,10 +67,7 @@ impl UnityProject {
                 });
             };
 
-            if let Some(pkg) = env.find_package_by_name(
-                locked.name(),
-                VersionSelector::specific_version(locked.version()),
-            ) {
+            if let Some(pkg) = find_package(locked.name(), locked.version()) {
                 changes.install_already_locked(pkg);
             } else {
                 missing_dependencies.add(

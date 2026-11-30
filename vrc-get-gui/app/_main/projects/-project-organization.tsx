@@ -227,7 +227,7 @@ function projectSections(
 	}
 	return config.projectGroupOrder.flatMap((id) => {
 		const section = sectionsById.get(id);
-		return section && (!search || section.projects.length)
+		return section && (section.projects.length || (!search && !section.system))
 			? [{ ...section, collapsed: !search && section.collapsed }]
 			: [];
 	});
