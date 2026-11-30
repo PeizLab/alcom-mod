@@ -37,16 +37,16 @@ import {
 } from "@/components/ui/dialog";
 import {
 	DropdownMenu,
+	DropdownMenuCheckboxItem,
 	DropdownMenuContent,
 	DropdownMenuItem,
+	DropdownMenuLabel,
 	DropdownMenuSeparator,
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { type DialogContext, openSingleDialog } from "@/lib/dialog";
 import {
-	type ResourceGroup,
-	type ResourceItem,
 	type ResourceOrganization,
 	type ResourceSection,
 	resourceFavorites,
@@ -58,6 +58,8 @@ import {
 import { toastThrownError } from "@/lib/toast";
 
 const DragEnabled = createContext(false);
+
+type ResourceChoice = { key: string; name: string; detail?: string | null };
 
 export function ResourceGroupDragContext({
 	organization,
@@ -110,10 +112,12 @@ export function ResourceGroupDragContext({
 export function ResourceGroupHeader({
 	organization,
 	section,
+	choices,
 	searching = false,
 }: {
 	organization: ResourceOrganization;
 	section: ResourceSection<unknown>;
+	choices: ResourceChoice[];
 	searching?: boolean;
 }) {
 	const canDrag = useContext(DragEnabled) && !searching;
@@ -161,6 +165,31 @@ export function ResourceGroupHeader({
 					group.id === section.id ? { ...group, name } : group,
 				),
 			}));
+	};
+	const add = async () => {
+		const candidates = choices.filter(
+			(choice) =>
+				!resourceItem(organization.data, choice.key).groups.includes(
+					section.id,
+				),
+		);
+		const selected = await openSingleDialog(AddResourceItemsDialog, {
+			name: section.name,
+			choices: [
+				...new Map(candidates.map((choice) => [choice.key, choice])).values(),
+			],
+		});
+		if (!selected) return;
+		await organization.change((data) => {
+			if (!data.groups.some((group) => group.id === section.id)) return data;
+			const items = { ...data.items };
+			for (const key of selected) {
+				const item = resourceItem(data, key);
+				if (!item.groups.includes(section.id))
+					items[key] = { ...item, groups: [...item.groups, section.id] };
+			}
+			return { ...data, items };
+		});
 	};
 	const remove = async (deleteGroup: boolean) => {
 		const confirmed = await openSingleDialog(ConfirmCategoryChange, {
@@ -264,6 +293,12 @@ export function ResourceGroupHeader({
 						<>
 							<DropdownMenuSeparator />
 							<DropdownMenuItem
+								onSelect={run(add)}
+								disabled={!organization.ready}
+							>
+								添加条目
+							</DropdownMenuItem>
+							<DropdownMenuItem
 								onSelect={run(rename)}
 								disabled={!organization.ready}
 							>
@@ -346,21 +381,26 @@ export function ResourceItemActions({
 			});
 		});
 	const edit = async () => {
-		const result = await openSingleDialog(EditResourceItemDialog, {
+		const note = await openSingleDialog(EditResourceNoteDialog, {
 			itemName,
-			item,
-			groups: organization.data.groups,
+			note: item.note,
 		});
-		if (!result) return;
-		await organization.change((data) => {
-			const allowed = new Set(data.groups.map((group) => group.id));
-			return setResourceItem(data, itemKey, {
+		if (note === null) return;
+		await organization.change((data) =>
+			setResourceItem(data, itemKey, {
 				...resourceItem(data, itemKey),
-				note: result.note,
-				groups: result.groups.filter((id) => allowed.has(id)),
-			});
-		});
+				note,
+			}),
+		);
 	};
+	const setGroup = (groupId: string, checked: boolean) =>
+		organization.change((data) => {
+			if (!data.groups.some((group) => group.id === groupId)) return data;
+			const fresh = resourceItem(data, itemKey);
+			const groups = fresh.groups.filter((id) => id !== groupId);
+			if (checked) groups.push(groupId);
+			return setResourceItem(data, itemKey, { ...fresh, groups });
+		});
 	return (
 		<div className="flex shrink-0 gap-1">
 			<Button
@@ -375,18 +415,48 @@ export function ResourceItemActions({
 			>
 				<Star className={item.favorite ? "size-4 fill-current" : "size-4"} />
 			</Button>
-			<Button
-				type="button"
-				size="icon"
-				variant="ghost"
-				className="size-7"
-				title="编辑备注和分类"
-				aria-label={`${itemName}编辑备注和分类`}
-				disabled={!organization.ready}
-				onClick={() => void edit().catch(toastThrownError)}
-			>
-				<Ellipsis className="size-4" />
-			</Button>
+			<DropdownMenu>
+				<DropdownMenuTrigger asChild>
+					<Button
+						type="button"
+						size="icon"
+						variant="ghost"
+						className="size-7"
+						title="编辑备注和分类"
+						aria-label={`${itemName}编辑备注和分类`}
+						disabled={!organization.ready}
+					>
+						<Ellipsis className="size-4" />
+					</Button>
+				</DropdownMenuTrigger>
+				<DropdownMenuContent
+					align="end"
+					className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
+				>
+					<DropdownMenuItem
+						onSelect={() => void edit().catch(toastThrownError)}
+					>
+						编辑备注
+					</DropdownMenuItem>
+					<DropdownMenuSeparator />
+					<DropdownMenuLabel>所属分类</DropdownMenuLabel>
+					{organization.data.groups.map((group) => (
+						<DropdownMenuCheckboxItem
+							key={group.id}
+							checked={item.groups.includes(group.id)}
+							onSelect={(event) => event.preventDefault()}
+							onCheckedChange={(checked) =>
+								void setGroup(group.id, checked).catch(toastThrownError)
+							}
+						>
+							{group.name}
+						</DropdownMenuCheckboxItem>
+					))}
+					{organization.data.groups.length === 0 && (
+						<DropdownMenuItem disabled>暂无分类</DropdownMenuItem>
+					)}
+				</DropdownMenuContent>
+			</DropdownMenu>
 		</div>
 	);
 }
@@ -430,23 +500,26 @@ function GroupNameDialog({
 	);
 }
 
-function EditResourceItemDialog({
+function EditResourceNoteDialog({
 	itemName,
-	item,
-	groups,
+	note: initialNote,
 	dialog,
 }: {
 	itemName: string;
-	item: ResourceItem;
-	groups: ResourceGroup[];
-	dialog: DialogContext<Pick<ResourceItem, "note" | "groups"> | null>;
+	note: string;
+	dialog: DialogContext<string | null>;
 }) {
 	const noteId = useId();
-	const [note, setNote] = useState(item.note);
-	const [selected, setSelected] = useState(item.groups);
+	const [note, setNote] = useState(initialNote);
 	return (
-		<>
-			<DialogTitle>编辑「{itemName}」的备注和分类</DialogTitle>
+		<form
+			className="grid gap-3"
+			onSubmit={(event) => {
+				event.preventDefault();
+				dialog.close(note.trim());
+			}}
+		>
+			<DialogTitle>编辑「{itemName}」的备注</DialogTitle>
 			<label htmlFor={noteId} className="grid gap-1">
 				备注
 				<Input
@@ -455,42 +528,87 @@ function EditResourceItemDialog({
 					onChange={(event) => setNote(event.target.value)}
 				/>
 			</label>
-			{groups.length > 0 && (
-				<div className="grid gap-1">
-					<p>所属分类</p>
-					<div className="flex flex-wrap gap-2">
-						{groups.map((group) => {
-							const active = selected.includes(group.id);
-							return (
-								<Button
-									key={group.id}
-									size="sm"
-									variant={active ? "default" : "secondary"}
-									aria-pressed={active}
-									onClick={() =>
-										setSelected((current) =>
-											active
-												? current.filter((id) => id !== group.id)
-												: [...current, group.id],
-										)
-									}
-								>
-									{active ? "✓ " : ""}
-									{group.name}
-								</Button>
-							);
-						})}
-					</div>
-				</div>
+			<DialogFooter>
+				<Button
+					type="button"
+					variant="secondary"
+					onClick={() => dialog.close(null)}
+				>
+					取消
+				</Button>
+				<Button type="submit">保存</Button>
+			</DialogFooter>
+		</form>
+	);
+}
+
+function AddResourceItemsDialog({
+	name,
+	choices,
+	dialog,
+}: {
+	name: string;
+	choices: ResourceChoice[];
+	dialog: DialogContext<string[] | null>;
+}) {
+	const [search, setSearch] = useState("");
+	const [selected, setSelected] = useState<string[]>([]);
+	const keyword = search.trim().toLowerCase();
+	const visible = choices.filter(({ name, detail }) =>
+		[name, detail].some((value) => value?.toLowerCase().includes(keyword)),
+	);
+	return (
+		<>
+			<DialogTitle>添加条目到「{name}」</DialogTitle>
+			{choices.length > 0 && (
+				<Input
+					aria-label="搜索条目"
+					placeholder="搜索条目…"
+					value={search}
+					onChange={(event) => setSearch(event.target.value)}
+				/>
 			)}
+			<div className="max-h-64 overflow-y-auto">
+				{visible.length === 0 && (
+					<p className="text-muted-foreground">
+						{choices.length === 0 ? "没有可添加的条目" : "没有匹配的条目"}
+					</p>
+				)}
+				{visible.map(({ key, name, detail }) => (
+					<label
+						key={key}
+						className="flex cursor-pointer items-center gap-2 rounded px-2 py-1 hover:bg-accent"
+					>
+						<input
+							type="checkbox"
+							checked={selected.includes(key)}
+							onChange={(event) => {
+								const checked = event.target.checked;
+								setSelected((keys) =>
+									checked ? [...keys, key] : keys.filter((id) => id !== key),
+								);
+							}}
+						/>
+						<span className="min-w-0">
+							<span className="block break-all">{name}</span>
+							{detail && (
+								<span className="block break-all text-xs text-muted-foreground">
+									{detail}
+								</span>
+							)}
+						</span>
+					</label>
+				))}
+			</div>
 			<DialogFooter>
 				<Button variant="secondary" onClick={() => dialog.close(null)}>
 					取消
 				</Button>
 				<Button
-					onClick={() => dialog.close({ note: note.trim(), groups: selected })}
+					disabled={!selected.length}
+					onClick={() => dialog.close(selected)}
 				>
-					保存
+					添加（{selected.length}）
 				</Button>
 			</DialogFooter>
 		</>

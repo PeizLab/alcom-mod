@@ -594,6 +594,11 @@ function RepositoryTable({
 	}
 	const keyFor = (repo: RepositoryEntry) =>
 		repositoryOrganizationKey(repo.id, repo.url);
+	const categoryChoices = rows.map((repo) => ({
+		key: keyFor(repo),
+		name: repo.displayName,
+		detail: repo.url || repo.id,
+	}));
 	const keyword = search.trim().toLowerCase();
 	const sections = resourceSections(
 		organization.data,
@@ -682,6 +687,7 @@ function RepositoryTable({
 								<ResourceGroupHeader
 									organization={organization}
 									section={section}
+									choices={categoryChoices}
 									searching={Boolean(keyword)}
 								/>
 							</td>

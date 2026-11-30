@@ -6,12 +6,24 @@
 - 工程可以写备注、加标签。搜索范围可选「全部」「工程名」「备注」「标签」。搜索时自动展开有结果的分组，清空后恢复原来的折叠状态。
 - 快捷菜单可以把工程移到另一组。需要同时加入多个分组时，在「编辑标签和分组」里多选。
 - 可以隐藏工程名和路径，开关和分组状态会在重启后恢复。列表和网格沿用官方排序控件。
+- 软件包和存储库也可以加星、写备注、加入多个分类。条目菜单可直接勾选分类，自建分类的「添加条目」支持搜索和多选。
+- 工程管理页可以按来源仓库显示软件包。切换采用来源后，后续安装和更新优先使用所选仓库。已安装的软件包只在当前工程重装。
 
 ## 下载和更新
 
-前往 [PeizLab 的 Releases](https://github.com/PeizLab/alcom-mod/releases/latest) 下载 Windows 免安装版。解压后运行 `ALCOM.exe`。版本号中的 `r2` 是本分支的修订号。
+前往 [PeizLab 的 Releases](https://github.com/PeizLab/alcom-mod/releases/latest) 下载 Windows 免安装版。解压后运行 `ALCOM.exe`。版本号中的 `r3` 是本分支的修订号。
 
 软件发现新版后会显示更新日志。点「更新并重启」会下载、验签、替换当前程序并重新启动。目录不可写或自动更新失败时，可以从弹窗打开发布页手动下载。升级会继续读取已有的项目和设置。
+
+## 反馈群
+
+<img src="docs/feedback-qq.jpg" alt="ALCOM 非官方版 QQ 反馈群二维码" width="280">
+
+[点击加群](https://qm.qq.com/q/qUBYevTL7q)
+
+## 免责声明
+
+本版本由 PeizLab 独立维护。ALCOM 上游项目和 VRChat 官方均未发布或背书此版本。本软件按 MIT 许可证约定以现状提供，相关担保和责任条款见 [LICENSE](LICENSE)。改版相关问题请向本仓库或上方反馈群反馈。
 
 本分支使用 [MIT 许可证](LICENSE)。ALCOM 图标使用 [CC BY 4.0](vrc-get-gui/icon-LICENSE)，原作署名为 lilxyzw、anatawa12 和其他贡献者。
 

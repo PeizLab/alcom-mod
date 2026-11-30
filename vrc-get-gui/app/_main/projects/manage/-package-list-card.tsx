@@ -207,6 +207,15 @@ export const PackageListCard = memo(function PackageListCard({
 			),
 		[organization.data, visibleRows, searching],
 	);
+	const categoryChoices = useMemo(
+		() =>
+			packageRowsData.map((row) => ({
+				key: row.id,
+				name: row.displayName,
+				detail: row.id,
+			})),
+		[packageRowsData],
+	);
 	const sourceSections = useMemo(() => {
 		const sections = new Map<
 			string,
@@ -490,6 +499,7 @@ export const PackageListCard = memo(function PackageListCard({
 													<ResourceGroupHeader
 														organization={organization}
 														section={section}
+														choices={categoryChoices}
 														searching={searching}
 													/>
 												</td>
