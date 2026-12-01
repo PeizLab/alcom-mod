@@ -1,4 +1,4 @@
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import type { NavigateFn } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { VStack } from "@/components/layout";
@@ -7,7 +7,11 @@ import { DialogFooter, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { assertNever } from "@/lib/assert-never";
-import { commands, type TauriCopyProjectProgress } from "@/lib/bindings";
+import {
+	commands,
+	type CopyProjectOrganization,
+	type TauriCopyProjectProgress,
+} from "@/lib/bindings";
 import { callAsyncCommand } from "@/lib/call-async-command";
 import { type DialogContext, showDialog } from "@/lib/dialog";
 import { tc, tt } from "@/lib/i18n";
@@ -21,13 +25,15 @@ import { toastError, toastSuccess, toastThrownError } from "@/lib/toast";
 
 export async function copyProject(existingPath: string, navigate?: NavigateFn) {
 	using dialog = showDialog();
-	const newPath = await dialog.ask(CopyProjectNameDialog, {
+	const options = await dialog.ask(CopyProjectNameDialog, {
 		projectPath: existingPath,
 	});
-	if (newPath == null) return; // cancelled
+	if (options == null) return;
+	const { newPath, organization } = options;
 	await dialog.ask(CopyingDialog, {
 		projectPath: existingPath,
 		newProjectPath: newPath,
+		organization,
 	});
 	dialog.close();
 	toastSuccess(
@@ -56,11 +62,20 @@ function CopyProjectNameDialog({
 	dialog,
 	projectPath,
 }: {
-	dialog: DialogContext<string | null>;
+	dialog: DialogContext<{
+		newPath: string;
+		organization: CopyProjectOrganization | null;
+	} | null>;
 	projectPath: string;
 }) {
 	const oldName = nameFromPath(projectPath);
 	const [projectNameRaw, setProjectName] = useState(`${oldName}-Copy`);
+	const [note, setNote] = useState("");
+	const [selectedGroups, setSelectedGroups] = useState<string[]>([]);
+	const projectOrganization = useQuery({
+		queryKey: ["projectOrganization"],
+		queryFn: () => commands.environmentProjectOrganization(),
+	});
 	const projectName = projectNameRaw.trim();
 	const [projectLocation, setProjectLocation] = useState(
 		directoryFromPath(projectPath),
@@ -93,8 +108,15 @@ function CopyProjectNameDialog({
 		},
 	});
 
-	const createProject = async () => {
-		dialog.close(`${projectLocation}${pathSeparator()}${projectName}`);
+	const createProject = () => {
+		const trimmedNote = note.trim();
+		dialog.close({
+			newPath: `${projectLocation}${pathSeparator()}${projectName}`,
+			organization:
+				trimmedNote || selectedGroups.length
+					? { note: trimmedNote, groups: selectedGroups }
+					: null,
+		});
 	};
 
 	const badProjectName = ["AlreadyExists", "InvalidNameForFolderName"].includes(
@@ -112,6 +134,7 @@ function CopyProjectNameDialog({
 			<div>
 				<VStack>
 					<Input
+						aria-label="副本名称"
 						value={projectNameRaw}
 						onChange={(e) => setProjectName(e.target.value)}
 					/>
@@ -144,6 +167,42 @@ function CopyProjectNameDialog({
 					<ProjectNameCheckResult
 						projectNameCheckState={projectNameCheckState}
 					/>
+					<label className="grid gap-1 text-sm">
+						新项目备注
+						<Input value={note} onChange={(e) => setNote(e.target.value)} />
+					</label>
+					<fieldset className="min-w-0 space-y-1 text-sm">
+						<legend>所属分组</legend>
+						{projectOrganization.isError && (
+							<p className="text-destructive">无法读取分组</p>
+						)}
+						{projectOrganization.isPending && (
+							<p className="text-muted-foreground">正在读取分组…</p>
+						)}
+						{projectOrganization.data?.projectGroups.length === 0 && (
+							<p className="text-muted-foreground">暂无自建分组</p>
+						)}
+						<div className="max-h-32 overflow-y-auto">
+							{projectOrganization.data?.projectGroups.map((group) => (
+								<label key={group.id} className="flex items-start gap-2 py-1">
+									<input
+										type="checkbox"
+										className="mt-0.5"
+										checked={selectedGroups.includes(group.id)}
+										onChange={(event) => {
+											const checked = event.target.checked;
+											setSelectedGroups((ids) =>
+												checked
+													? [...ids, group.id]
+													: ids.filter((id) => id !== group.id),
+											);
+										}}
+									/>
+									<span className="break-all">{group.name}</span>
+								</label>
+							))}
+						</div>
+					</fieldset>
 				</VStack>
 			</div>
 			<DialogFooter className={"gap-2"}>
@@ -158,13 +217,15 @@ function CopyProjectNameDialog({
 	);
 }
 
-export function CopyingDialog({
+function CopyingDialog({
 	projectPath,
 	newProjectPath,
+	organization,
 	dialog,
 }: {
 	projectPath: string;
 	newProjectPath: string;
+	organization: CopyProjectOrganization | null;
 	dialog: DialogContext<string>;
 }) {
 	const oldName = nameFromPath(projectPath);
@@ -178,7 +239,7 @@ export function CopyingDialog({
 	useEffect(() => {
 		const [_, promise] = callAsyncCommand(
 			commands.environmentCopyProject,
-			[projectPath, newProjectPath],
+			[projectPath, newProjectPath, organization],
 			(progress) => {
 				setProgress((prev) => {
 					if (prev.proceed > progress.proceed) return prev;
@@ -188,7 +249,7 @@ export function CopyingDialog({
 		);
 
 		promise.then(dialog.close, dialog.error);
-	}, [projectPath, newProjectPath, dialog.close, dialog.error]);
+	}, [projectPath, newProjectPath, organization, dialog.close, dialog.error]);
 
 	return (
 		<>

@@ -31,7 +31,7 @@ export const commands = {
 	environmentAddProjectWithPicker: (selectedPaths?: string[] | null) => __TAURI_INVOKE<TauriAddProjectWithPickerResult>("environment_add_project_with_picker", { selectedPaths }),
 	environmentRemoveProjectByPath: (projectPath: string, directory: boolean) => __TAURI_INVOKE<null>("environment_remove_project_by_path", { projectPath, directory }),
 	environmentCopyProjectForMigration: (channel: string, sourcePath: string) => __TAURI_INVOKE<AsyncCallResult<TauriCopyProjectProgress, string>>("environment_copy_project_for_migration", { channel, sourcePath }),
-	environmentCopyProject: (channel: string, sourcePath: string, newPath: string) => __TAURI_INVOKE<AsyncCallResult<TauriCopyProjectProgress, string>>("environment_copy_project", { channel, sourcePath, newPath }),
+	environmentCopyProject: (channel: string, sourcePath: string, newPath: string, organization: CopyProjectOrganization | null) => __TAURI_INVOKE<AsyncCallResult<TauriCopyProjectProgress, string>>("environment_copy_project", { channel, sourcePath, newPath, organization }),
 	environmentSetFavoriteProject: (projectPath: string, favorite: boolean) => __TAURI_INVOKE<null>("environment_set_favorite_project", { projectPath, favorite }),
 	environmentProjectCreationInformation: () => __TAURI_INVOKE<TauriProjectCreationInformation>("environment_project_creation_information"),
 	environmentCheckProjectName: (basePath: string, projectName: string) => __TAURI_INVOKE<TauriProjectDirCheckResult>("environment_check_project_name", { basePath, projectName }),
@@ -228,6 +228,8 @@ export type TauriConflictInfo = {
 	unity_conflict: boolean,
 	unlocked_names: string[],
 };
+
+export type CopyProjectOrganization = { note: string; groups: string[] };
 
 export type TauriCopyProjectProgress = {
 	total: number,

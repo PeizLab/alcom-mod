@@ -426,7 +426,13 @@ pub async fn environment_copy_project_for_migration(
         None
     }
 
-    copy_project(window, channel, source_path, create_folder).await
+    copy_project(window, channel, source_path, create_folder, None).await
+}
+
+#[derive(Deserialize, specta::Type)]
+pub struct CopyProjectOrganization {
+    note: String,
+    groups: Vec<String>,
 }
 
 #[tauri::command]
@@ -436,22 +442,30 @@ pub async fn environment_copy_project(
     channel: String,
     source_path: String,
     new_path: String,
+    organization: Option<CopyProjectOrganization>,
 ) -> Result<AsyncCallResult<TauriCopyProjectProgress, String>, RustError> {
-    copy_project(window, channel, source_path, async move |_| {
-        if let Ok(()) = tokio::fs::create_dir(&new_path).await {
-            Some(PathBuf::from(new_path))
-        } else {
-            None
-        }
-    })
+    copy_project(
+        window,
+        channel,
+        source_path,
+        async move |_| {
+            if let Ok(()) = tokio::fs::create_dir(&new_path).await {
+                Some(PathBuf::from(new_path))
+            } else {
+                None
+            }
+        },
+        organization,
+    )
     .await
 }
 
-pub async fn copy_project<F, Fut>(
+async fn copy_project<F, Fut>(
     window: Window,
     channel: String,
     source_path: String,
     create_folder: F,
+    organization: Option<CopyProjectOrganization>,
 ) -> Result<AsyncCallResult<TauriCopyProjectProgress, String>, RustError>
 where
     F: FnOnce(PathBuf) -> Fut + Send + Sync,
@@ -558,6 +572,28 @@ where
                 let mut connection = VccDatabaseConnection::connect(io.inner()).await?;
                 migrate_sanitize_projects(&mut connection, io.inner(), &settings).await?;
                 connection.add_project(&unity_project).await?;
+                if let Some(organization) = organization {
+                    let config = ctx.state::<GuiConfigState>();
+                    let config = config.get();
+                    let Some(mut project) = connection.find_project(&new_path_str)? else {
+                        return Err(RustError::unrecoverable_str("copied project not found"));
+                    };
+                    let groups = organization
+                        .groups
+                        .into_iter()
+                        .filter(|id| {
+                            config
+                                .project_organization
+                                .project_groups
+                                .iter()
+                                .any(|group| group.id == *id)
+                        })
+                        .unique()
+                        .collect();
+                    project.set_organization_groups(groups);
+                    project.set_organization_details(organization.note, Vec::new());
+                    connection.update_project(&project);
+                }
                 connection.save(io.inner()).await?;
                 settings.load_from_db(&connection)?;
                 settings.save().await?;
