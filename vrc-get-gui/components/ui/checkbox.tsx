@@ -1,5 +1,5 @@
 import * as CheckboxPrimitive from "@radix-ui/react-checkbox";
-import { Check } from "lucide-react";
+import { Check, Minus } from "lucide-react";
 import type * as React from "react";
 
 import { cn } from "@/lib/utils";
@@ -15,10 +15,9 @@ const Checkbox = ({
 		)}
 		{...props}
 	>
-		<CheckboxPrimitive.Indicator
-			className={cn("flex items-center justify-center text-current")}
-		>
-			<Check className="h-4 w-4" />
+		<CheckboxPrimitive.Indicator className="group flex items-center justify-center text-current">
+			<Check className="size-4 group-data-[state=indeterminate]:hidden" />
+			<Minus className="hidden size-4 group-data-[state=indeterminate]:block" />
 		</CheckboxPrimitive.Indicator>
 	</CheckboxPrimitive.Root>
 );

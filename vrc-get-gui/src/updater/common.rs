@@ -11,7 +11,7 @@ use std::str::FromStr;
 pub const RELEASES_URL: &str = "https://github.com/PeizLab/alcom-mod/releases";
 pub const FORK_REVISION: &str = match option_env!("ALCOM_FORK_REVISION") {
     Some(revision) => revision,
-    None => "3",
+    None => "4",
 };
 
 pub const CUSTOM_RELEASE_MANIFEST: Option<&str> = match option_env!("ALCOM_RELEASE_MANIFEST_URL") {

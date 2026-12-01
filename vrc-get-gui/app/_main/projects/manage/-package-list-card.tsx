@@ -15,8 +15,8 @@ import {
 	RefreshCw,
 } from "lucide-react";
 import type React from "react";
-import { Fragment } from "react";
 import {
+	Fragment,
 	memo,
 	useCallback,
 	useEffect,
@@ -27,13 +27,13 @@ import {
 } from "react";
 import { applyChangesMutation } from "@/app/_main/projects/manage/-use-package-change";
 import { Route } from "@/app/_main/projects/manage/index";
+import { ExternalLink } from "@/components/ExternalLink";
 import {
 	AddResourceGroupButton,
 	ResourceGroupDragContext,
 	ResourceGroupHeader,
 	ResourceItemActions,
 } from "@/components/ResourceOrganization";
-import { ExternalLink } from "@/components/ExternalLink";
 import { ScrollableCardTable } from "@/components/ScrollableCardTable";
 import { SearchBox } from "@/components/SearchBox";
 import { Button } from "@/components/ui/button";
@@ -71,19 +71,21 @@ import { isFindKey, useDocumentEvent } from "@/lib/events";
 import { usePackageUpdateInProgress } from "@/lib/global-events";
 import { tc, tt } from "@/lib/i18n";
 import {
-	repositoryOrganizationKey,
 	type ResourceOrganization,
+	type ResourceSection,
+	repositoryOrganizationKey,
 	resourceItem,
 	resourceSections,
+	resourceUngrouped,
 	useResourceOrganization,
 } from "@/lib/resource-organization";
 import { toastThrownError } from "@/lib/toast";
 import { toVersionString } from "@/lib/version";
 import {
+	localPackageSourceId,
 	type PackageLatestInfo,
 	type PackageRowInfo,
 	type PackageSourceOption,
-	localPackageSourceId,
 } from "./-collect-package-row-info";
 import {
 	ButtonDisabledIfLoading,
@@ -149,6 +151,7 @@ export const PackageListCard = memo(function PackageListCard({
 			}),
 		);
 	}, [bulkUpdatePackageIds, packageRowsData]);
+	const selectedPackageIds = new Set(bulkUpdatePackageIds);
 
 	const filteredPackageIds = useMemo(() => {
 		if (search === "") return new Set<string>(packageRowsData.map((x) => x.id));
@@ -344,6 +347,39 @@ export const PackageListCard = memo(function PackageListCard({
 		"projects:manage:latest",
 		"general:source",
 	];
+	const renderGroupSelection = (section: ResourceSection<PackageRowInfo>) => {
+		if (section.id === resourceUngrouped) return null;
+		const ids = new Set(
+			section.items
+				.filter((row) => {
+					const mode = bulkUpdateModeForPackage(row);
+					return possibleUpdateKind.some((kind) => mode[kind]);
+				})
+				.map((row) => row.id),
+		);
+		const selectedCount = [...ids].filter((id) =>
+			selectedPackageIds.has(id),
+		).length;
+		const allSelected = ids.size > 0 && selectedCount === ids.size;
+		const label = `${allSelected ? "取消全选" : "全选"}「${section.name}」`;
+		return (
+			<CheckboxDisabledIfLoading
+				className="mr-1 size-4"
+				aria-label={label}
+				title={label}
+				disabled={!organization.ready || ids.size === 0}
+				checked={allSelected || (selectedCount > 0 ? "indeterminate" : false)}
+				onCheckedChange={(checked) => {
+					lastSelectedPackageIdRef.current = null;
+					setBulkUpdatePackageIds((previous) =>
+						checked
+							? [...new Set([...previous, ...ids])]
+							: previous.filter((id) => !ids.has(id)),
+					);
+				}}
+			/>
+		);
+	};
 
 	const renderRow = (
 		row: PackageRowInfo,
@@ -354,7 +390,7 @@ export const PackageListCard = memo(function PackageListCard({
 				pkg={row}
 				organization={organization}
 				source={source ?? undefined}
-				bulkUpdateSelected={bulkUpdatePackageIds.includes(row.id)}
+				bulkUpdateSelected={selectedPackageIds.has(row.id)}
 				bulkUpdateAvailable={canBulkUpdate(
 					bulkUpdateMode,
 					bulkUpdateModeForPackage(row),
@@ -500,6 +536,7 @@ export const PackageListCard = memo(function PackageListCard({
 														organization={organization}
 														section={section}
 														choices={categoryChoices}
+														selection={renderGroupSelection(section)}
 														searching={searching}
 													/>
 												</td>
@@ -949,12 +986,20 @@ function BulkUpdateCard({
 	};
 
 	if (!bulkUpdateMode.hasPackages) return null;
+	const hasCommonAction = possibleUpdateKind.some(
+		(kind) => bulkUpdateMode[kind],
+	);
 	return (
 		<Card
 			className={
 				"shrink-0 p-2 compact:p-1 flex flex-row gap-2 compact:gap-1 bg-secondary text-secondary-foreground flex-wrap"
 			}
 		>
+			{!hasCommonAction && (
+				<span className="self-center text-sm text-muted-foreground">
+					所选软件包没有可共同执行的批量操作
+				</span>
+			)}
 			{bulkUpdateMode.canInstallOrUpgrade && (
 				<ButtonDisabledIfLoading
 					onClick={() => bulkInstallOrUpgradeAll?.(false)}
@@ -1183,7 +1228,7 @@ const PackageRow = memo(function PackageRow({
 					<CheckboxDisabledIfLoading
 						checked={bulkUpdateSelected}
 						onClick={onClickBulkUpdateCheckbox}
-						disabled={!bulkUpdateAvailable}
+						disabled={!bulkUpdateSelected && !bulkUpdateAvailable}
 						className="hover:before:content-none"
 					/>
 				</div>

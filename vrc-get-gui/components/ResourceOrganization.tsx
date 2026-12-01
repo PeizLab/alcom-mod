@@ -25,8 +25,8 @@ import {
 import {
 	createContext,
 	type ReactNode,
-	useId,
 	useContext,
+	useId,
 	useState,
 } from "react";
 import { Button } from "@/components/ui/button";
@@ -113,11 +113,13 @@ export function ResourceGroupHeader({
 	organization,
 	section,
 	choices,
+	selection,
 	searching = false,
 }: {
 	organization: ResourceOrganization;
 	section: ResourceSection<unknown>;
 	choices: ResourceChoice[];
+	selection?: ReactNode;
 	searching?: boolean;
 }) {
 	const canDrag = useContext(DragEnabled) && !searching;
@@ -249,6 +251,7 @@ export function ResourceGroupHeader({
 					<ChevronDown className="size-4" />
 				)}
 			</Button>
+			{selection}
 			<div
 				ref={setActivatorNodeRef}
 				{...(canDrag ? attributes : {})}
